@@ -1,0 +1,513 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  Plus,
+  Shuffle,
+  Trophy,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { ASSETS, HOURLY_CONTEST_CHART } from '../../data/seedData';
+import type { HamnavaStore } from '../../store/useHamnavaStore';
+import {
+  evaluateContestStats,
+  formatPersianNumber,
+  toPersianDigits,
+} from '../../utils/hamnavaLogic';
+import { AdminLayout } from '../layout/AdminLayout';
+import { CalmBadge, CalmButton, CalmSwitch } from '../ui/CalmKit';
+
+export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
+  const {
+    state,
+    toggleContestFlag,
+    runLotteryDraw,
+    createContest,
+    gradeDescriptiveEntry,
+    pushToast,
+  } = store;
+
+  const activeContest = state.contests.find((c) => c.status === 'active') ?? state.contests[0];
+  const scheduledDescriptive = state.contests.find((c) => c.questionType === 'descriptive');
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [title, setTitle] = useState('');
+  const [questionText, setQuestionText] = useState('');
+  const [qType, setQType] = useState<'mcq' | 'descriptive'>('mcq');
+  const [prizeCount, setPrizeCount] = useState(5);
+  const [prizeAmount, setPrizeAmount] = useState('۲,۰۰۰,۰۰۰ تومان');
+  const [opt1, setOpt1] = useState('گزینه اول');
+  const [opt2, setOpt2] = useState('گزینه دوم');
+  const [opt3, setOpt3] = useState('گزینه سوم');
+  const [opt4, setOpt4] = useState('گزینه چهارم');
+  const [correctIdx, setCorrectIdx] = useState(0);
+
+  if (!activeContest) return null;
+
+  const { correctPercent, wrongPercent } = evaluateContestStats(activeContest);
+  const totalOptVotes = Math.max(
+    1,
+    activeContest.options.reduce((s, o) => s + o.count, 0)
+  );
+
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !questionText.trim()) {
+      pushToast('عنوان و متن سوال را وارد کنید.', 'error');
+      return;
+    }
+    createContest({
+      title,
+      questionText,
+      questionType: qType,
+      prizeCount,
+      prizeAmountLabel: prizeAmount,
+      options: [opt1, opt2, opt3, opt4],
+      correctIndex: correctIdx,
+      imageUrl: ASSETS.rashtSquare,
+    });
+    setTitle('');
+    setQuestionText('');
+    setCreateOpen(false);
+  };
+
+  return (
+    <AdminLayout
+      store={store}
+      title="مدیریت قرعه‌کشی و مسابقات"
+      subtitle="آمار محرمانه گزینه‌ها، قفل امنیتی کلید پاسخ و موتور انتخاب تصادفی برندگان"
+      headerRight={
+        <CalmButton variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+          <Plus className="w-4 h-4" />
+          <span>ایجاد مسابقه جدید</span>
+        </CalmButton>
+      }
+    >
+      {/* KPIs */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="calm-card p-4">
+          <div className="text-[12px] text-[#64736C] font-semibold">کل شرکت‌کنندگان</div>
+          <div className="text-2xl font-extrabold tabular-nums mt-1">
+            {formatPersianNumber(activeContest.participantsCount)}
+          </div>
+          <div className="text-[11px] font-semibold text-[#006B47] mt-0.5">۱۸٪+ نسبت به دوره ۲۳</div>
+        </div>
+        <div className="calm-card p-4 border-[#BBDCCB]">
+          <div className="text-[12px] text-[#005437] font-semibold flex items-center gap-1">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>پاسخ‌های درست</span>
+          </div>
+          <div className="text-2xl font-extrabold text-[#006B47] tabular-nums mt-1">
+            {formatPersianNumber(activeContest.correctCount)}
+          </div>
+          <div className="text-[11px] text-[#64736C] mt-0.5 tabular-nums">
+            {toPersianDigits(correctPercent)}٪ از کل پاسخ‌ها
+          </div>
+        </div>
+        <div className="calm-card p-4 border-[#EBCED3]">
+          <div className="text-[12px] text-[#8C2D3D] font-semibold flex items-center gap-1">
+            <XCircle className="w-3.5 h-3.5" />
+            <span>پاسخ‌های نادرست</span>
+          </div>
+          <div className="text-2xl font-extrabold text-[#8C2D3D] tabular-nums mt-1">
+            {formatPersianNumber(activeContest.wrongCount)}
+          </div>
+          <div className="text-[11px] text-[#64736C] mt-0.5 tabular-nums">
+            {toPersianDigits(wrongPercent)}٪ از کل پاسخ‌ها
+          </div>
+        </div>
+        <div className="calm-card p-4">
+          <div className="text-[12px] text-[#64736C] font-semibold">جایزه و برندگان</div>
+          <div className="text-2xl font-extrabold tabular-nums mt-1">
+            {activeContest.totalBudgetLabel}
+          </div>
+          <div className="text-[11px] text-[#64736C] mt-0.5">
+            {toPersianDigits(activeContest.prizeCount)} برنده × {activeContest.prizeAmountLabel}
+          </div>
+        </div>
+      </section>
+
+      {/* Hourly Chart + Confidential Option Breakdown */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+        <section className="xl:col-span-7 calm-card p-5 flex flex-col">
+          <div className="flex items-start justify-between gap-2 mb-5">
+            <div>
+              <h2 className="text-[15.5px] font-extrabold text-[#111815]">
+                روند مشارکت ساعتی (آنلاین)
+              </h2>
+              <p className="text-[12px] text-[#64736C]">
+                مقایسه پاسخ‌های درست (سبز) و نادرست (زرشکی) در ۶ ساعت اخیر
+              </p>
+            </div>
+            <CalmBadge tone="emerald">به‌روزرسانی زنده</CalmBadge>
+          </div>
+          <div className="flex-1 flex items-end justify-between gap-3 h-48 pt-3 pb-2 border-b border-[#EDF2EE]">
+            {HOURLY_CONTEST_CHART.map((bar) => {
+              const total = bar.correct + bar.wrong;
+              const heightPct = Math.min(100, Math.round((total / 330) * 100));
+              const correctH = Math.round((bar.correct / total) * 100);
+              return (
+                <div key={bar.hour} className="flex-1 flex flex-col items-center justify-end h-full gap-2">
+                  <div
+                    style={{ height: `${heightPct}%` }}
+                    className="w-full max-w-[36px] rounded-t-md overflow-hidden flex flex-col justify-end"
+                  >
+                    <div
+                      style={{ height: `${100 - correctH}%` }}
+                      className="w-full bg-[#A86A75]"
+                    />
+                    <div
+                      style={{ height: `${correctH}%` }}
+                      className="w-full bg-[#006B47]"
+                    />
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#64736C] tabular-nums">
+                    {bar.hour}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-3 flex items-center gap-5 text-[12px] font-semibold">
+            <span className="inline-flex items-center gap-1.5 text-[#005437]">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#006B47]" />
+              پاسخ درست ({formatPersianNumber(activeContest.correctCount)})
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[#8C2D3D]">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#A86A75]" />
+              پاسخ نادرست ({formatPersianNumber(activeContest.wrongCount)})
+            </span>
+          </div>
+        </section>
+
+        <section className="xl:col-span-5 calm-card p-5 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-[15.5px] font-extrabold text-[#111815]">
+                آمار انتخاب گزینه‌ها (محرمانه مدیر)
+              </h2>
+              <p className="text-[11.5px] text-[#64736C]">فقط در پنل مدیریت قابل مشاهده است</p>
+            </div>
+            <Eye className="w-4 h-4 text-[#006B47]" />
+          </div>
+
+          <div className="space-y-3.5">
+            {activeContest.options.map((opt) => {
+              const pct = Math.round((opt.count / totalOptVotes) * 100);
+              const isCorrect = opt.id === activeContest.correctOptionId;
+              return (
+                <div key={opt.id}>
+                  <div className="flex items-center justify-between text-[12px] mb-1">
+                    <span className={isCorrect ? 'font-bold text-[#005437]' : 'font-semibold text-[#43504A]'}>
+                      گزینه {opt.shortLabel} {isCorrect ? '— کلید صحیح' : ''}
+                    </span>
+                    <span className="tabular-nums font-bold text-[#111815]">
+                      {formatPersianNumber(opt.count)} · {toPersianDigits(pct)}٪
+                    </span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-[#E5ECE7] overflow-hidden">
+                    <div
+                      style={{ width: `${pct}%` }}
+                      className={`h-full rounded-full ${isCorrect ? 'bg-[#006B47]' : 'bg-[#A6B3AC]'}`}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-3 border-t border-[#EDF2EE] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[12.5px] font-semibold">قفل مخفی‌سازی کلید پاسخ</span>
+              <CalmSwitch
+                checked={activeContest.hideAnswerWhileActive}
+                onChange={() => toggleContestFlag(activeContest.id, 'hideAnswerWhileActive')}
+                label="قفل مخفی‌سازی کلید پاسخ"
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[12.5px] font-semibold">انتشار خودکار اسامی برندگان</span>
+              <CalmSwitch
+                checked={activeContest.autoPublishWinners}
+                onChange={() => toggleContestFlag(activeContest.id, 'autoPublishWinners')}
+                label="انتشار خودکار اسامی برندگان"
+              />
+            </div>
+            <CalmButton
+              variant="primary"
+              size="md"
+              className="w-full mt-2"
+              disabled={activeContest.status === 'completed'}
+              onClick={() => runLotteryDraw(activeContest.id)}
+            >
+              <Shuffle className="w-4 h-4" />
+              <span>
+                {activeContest.status === 'completed'
+                  ? 'قرعه‌کشی این دوره انجام شد'
+                  : 'اجرای قرعه‌کشی تصادفی و انتشار برندگان'}
+              </span>
+            </CalmButton>
+          </div>
+        </section>
+      </div>
+
+      {/* Winners Reveal if Drawn */}
+      {activeContest.winners.length > 0 && (
+        <section className="calm-card p-5 bg-[#EFF8F3] border-[#A8D5BE]">
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+            <div className="flex items-center gap-2 text-[15px] font-extrabold text-[#005437]">
+              <Trophy className="w-5 h-5" />
+              <span>برندگان قرعه‌کشی دوره {toPersianDigits(activeContest.cycleNumber)}</span>
+            </div>
+            {activeContest.drawSeed && (
+              <span className="text-[11px] text-[#43504A]">
+                Seed:{' '}
+                <code dir="ltr" className="inline-block font-mono bg-white border border-[#A8D5BE] px-2 py-0.5 rounded text-[#005437]">
+                  {activeContest.drawSeed}
+                </code>
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {activeContest.winners.map((w) => (
+              <div key={w.id} className="p-3 rounded-xl bg-white border border-[#A8D5BE]">
+                <div className="text-[13px] font-bold text-[#111815]">{w.name}</div>
+                <div className="text-[11px] text-[#64736C]">{w.city}</div>
+                <div className="text-[11px] font-mono text-[#006B47] mt-1">{w.trackingCode}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Weekly Archive Table */}
+      <section className="calm-card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-[15.5px] font-extrabold text-[#111815]">
+            فهرست مسابقات هفتگی (۱ تا ۲ بار در هفته)
+          </h2>
+          <CalmButton variant="soft" size="sm" onClick={() => setCreateOpen(true)}>
+            + افزودن دوره جدید
+          </CalmButton>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-right border-collapse min-w-[680px]">
+            <thead>
+              <tr className="border-b border-[#DEE5E0] text-[12px] text-[#64736C]">
+                <th className="py-2.5 px-2 font-semibold">دوره و عنوان</th>
+                <th className="py-2.5 px-2 font-semibold">نوع سوال</th>
+                <th className="py-2.5 px-2 font-semibold">شرکت‌کننده</th>
+                <th className="py-2.5 px-2 font-semibold">درست / نادرست</th>
+                <th className="py-2.5 px-2 font-semibold">وضعیت</th>
+                <th className="py-2.5 px-2 font-semibold text-left">عملیات</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EDF2EE]">
+              {state.contests.map((c) => (
+                <tr key={c.id} className="hover:bg-[#F9FBFA]">
+                  <td className="py-3 px-2 text-[13px] font-bold text-[#111815]">
+                    دوره {toPersianDigits(c.cycleNumber)} • {c.title}
+                  </td>
+                  <td className="py-3 px-2 text-[12.5px] text-[#43504A]">
+                    {c.questionType === 'mcq' ? 'چهارگزینه‌ای' : 'تشریحی'}
+                  </td>
+                  <td className="py-3 px-2 text-[12.5px] tabular-nums font-semibold">
+                    {formatPersianNumber(c.participantsCount)} نفر
+                  </td>
+                  <td className="py-3 px-2 text-[12.5px] tabular-nums">
+                    {c.participantsCount > 0 ? (
+                      <>
+                        <span className="text-[#006B47] font-bold">{formatPersianNumber(c.correctCount)}</span>
+                        {' / '}
+                        <span className="text-[#8C2D3D] font-bold">{formatPersianNumber(c.wrongCount)}</span>
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                  <td className="py-3 px-2">
+                    <CalmBadge
+                      tone={
+                        c.status === 'active'
+                          ? 'emerald'
+                          : c.status === 'scheduled'
+                          ? 'neutral'
+                          : 'warning'
+                      }
+                    >
+                      {c.status === 'active'
+                        ? 'در حال اجرا'
+                        : c.status === 'scheduled'
+                        ? 'زمان‌بندی‌شده'
+                        : `پایان‌یافته (${toPersianDigits(c.winners.length)} برنده)`}
+                    </CalmBadge>
+                  </td>
+                  <td className="py-3 px-2 text-left">
+                    {c.status === 'active' ? (
+                      <CalmButton size="sm" variant="primary" onClick={() => runLotteryDraw(c.id)}>
+                        مدیریت و قرعه‌کشی
+                      </CalmButton>
+                    ) : (
+                      <CalmButton
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => pushToast(`جزئیات دوره ${toPersianDigits(c.cycleNumber)} نمایش داده شد.`, 'info')}
+                      >
+                        {c.status === 'completed' ? 'مشاهده برندگان' : 'ویرایش سوال'}
+                      </CalmButton>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Descriptive Answer Grading Queue */}
+      {scheduledDescriptive && scheduledDescriptive.entries.length > 0 && (
+        <section className="calm-card p-5 space-y-3">
+          <h2 className="text-[15px] font-extrabold text-[#111815]">
+            داوری پاسخ‌های تشریحی (دوره {toPersianDigits(scheduledDescriptive.cycleNumber)})
+          </h2>
+          {scheduledDescriptive.entries.map((en) => (
+            <div
+              key={en.id}
+              className="p-3.5 rounded-xl bg-[#F7FAF8] border border-[#DEE5E0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div>
+                <div className="text-[13px] font-bold text-[#111815]">
+                  {en.userName} • {en.userCity}
+                </div>
+                <p className="text-[12.5px] text-[#43504A] mt-1">{en.descriptiveAnswer}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <CalmButton
+                  size="sm"
+                  variant={en.isCorrect === true ? 'primary' : 'soft'}
+                  onClick={() => gradeDescriptiveEntry(scheduledDescriptive.id, en.id, true)}
+                >
+                  تایید
+                </CalmButton>
+                <CalmButton
+                  size="sm"
+                  variant={en.isCorrect === false ? 'danger-solid' : 'danger'}
+                  onClick={() => gradeDescriptiveEntry(scheduledDescriptive.id, en.id, false)}
+                >
+                  رد
+                </CalmButton>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Create Contest Modal */}
+      {createOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setCreateOpen(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCreate}
+            className="calm-card w-full max-w-lg p-5 space-y-3.5 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-[16px] font-extrabold">طراحی و زمان‌بندی مسابقه جدید</h3>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                aria-label="بستن"
+                className="p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="عنوان مسابقه"
+              className="calm-input w-full h-10 px-3 text-[13px]"
+            />
+            <textarea
+              rows={3}
+              value={questionText}
+              onChange={(e) => setQuestionText(e.target.value)}
+              placeholder="متن کامل سوال مسابقه..."
+              className="calm-input w-full p-3 text-[13px]"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={qType}
+                onChange={(e) => setQType(e.target.value as typeof qType)}
+                className="calm-input h-10 px-2 text-[12.5px]"
+              >
+                <option value="mcq">چهارگزینه‌ای</option>
+                <option value="descriptive">تشریحی</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={prizeCount}
+                onChange={(e) => setPrizeCount(Number(e.target.value))}
+                className="calm-input h-10 px-3 text-[12.5px]"
+                aria-label="تعداد برندگان"
+              />
+              <input
+                type="text"
+                value={prizeAmount}
+                onChange={(e) => setPrizeAmount(e.target.value)}
+                className="calm-input h-10 px-3 text-[12.5px]"
+                aria-label="مبلغ جایزه"
+              />
+            </div>
+            {qType === 'mcq' && (
+              <div className="space-y-2">
+                {[
+                  { val: opt1, set: setOpt1, idx: 0 },
+                  { val: opt2, set: setOpt2, idx: 1 },
+                  { val: opt3, set: setOpt3, idx: 2 },
+                  { val: opt4, set: setOpt4, idx: 3 },
+                ].map((o) => (
+                  <div key={o.idx} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="correctOpt"
+                      checked={correctIdx === o.idx}
+                      onChange={() => setCorrectIdx(o.idx)}
+                      aria-label={`انتخاب گزینه ${o.idx + 1} به‌عنوان کلید صحیح`}
+                    />
+                    <input
+                      type="text"
+                      value={o.val}
+                      onChange={(e) => o.set(e.target.value)}
+                      className="calm-input flex-1 h-9 px-3 text-[12.5px]"
+                    />
+                  </div>
+                ))}
+                <p className="text-[11px] text-[#64736C]">
+                  دایره کنار گزینه صحیح را علامت بزنید (تا پایان مسابقه مخفی می‌ماند).
+                </p>
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <CalmButton type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
+                انصراف
+              </CalmButton>
+              <CalmButton type="submit" variant="primary">
+                ذخیره و زمان‌بندی مسابقه
+              </CalmButton>
+            </div>
+          </form>
+        </div>
+      )}
+    </AdminLayout>
+  );
+};

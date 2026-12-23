@@ -1,0 +1,6 @@
+{
+  "name": "میدان یار",
+  "description": "شبکه اجتماعی همبستگی ملی میدان یار — پوشش تجمعات شبانه، سامانه مسابقات و قرعه‌کشی زنده و گروه‌های فعال استانی.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

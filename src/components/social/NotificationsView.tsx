@@ -1,0 +1,339 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AtSign,
+  Bell,
+  CheckCheck,
+  Heart,
+  MailOpen,
+  UserPlus,
+} from 'lucide-react';
+import type { HamnavaStore } from '../../store/useHamnavaStore';
+import { formatPersianNumber } from '../../utils/hamnavaLogic';
+import {
+  CalmBadge,
+  CalmButton,
+  CalmSwitch,
+  FramedAvatar,
+  MediaImage,
+} from '../ui/CalmKit';
+
+export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
+  const {
+    state,
+    navigate,
+    markAllNotificationsRead,
+    markNotificationRead,
+    actOnNotification,
+    togglePrivacySetting,
+    toggleFollowUser,
+  } = store;
+
+  const [filter, setFilter] = useState<'all' | 'unread' | 'mentions' | 'follows' | 'likes'>('all');
+
+  const unreadCount = state.notifications.filter((n) => !n.read).length;
+
+  const filtered = useMemo(() => {
+    return state.notifications.filter((n) => {
+      if (filter === 'unread') return !n.read;
+      if (filter === 'mentions') return n.type === 'comment' || n.type === 'mention';
+      if (filter === 'follows') return n.type === 'follow' || n.type === 'invite';
+      if (filter === 'likes') return n.type === 'like' || n.type === 'event';
+      return true;
+    });
+  }, [state.notifications, filter]);
+
+  const todayItems = filtered.filter((n) => n.group === 'today');
+  const earlierItems = filtered.filter((n) => n.group === 'earlier');
+
+  const navItems = [
+    { id: 'all', label: 'همه اعلان‌ها', count: state.notifications.length, icon: <Bell className="w-4 h-4" /> },
+    { id: 'unread', label: 'خوانده‌نشده', count: unreadCount, icon: <MailOpen className="w-4 h-4" /> },
+    { id: 'mentions', label: 'دیدگاه‌ها و اشاره', count: state.notifications.filter((n) => n.type === 'comment' || n.type === 'mention').length, icon: <AtSign className="w-4 h-4" /> },
+    { id: 'follows', label: 'دنبال‌کنندگان و دعوت', count: state.notifications.filter((n) => n.type === 'follow' || n.type === 'invite').length, icon: <UserPlus className="w-4 h-4" /> },
+    { id: 'likes', label: 'پسندیدن‌ها و رویداد', count: state.notifications.filter((n) => n.type === 'like' || n.type === 'event').length, icon: <Heart className="w-4 h-4" /> },
+  ] as const;
+
+  const renderItem = (n: typeof state.notifications[number]) => (
+    <div
+      key={n.id}
+      onClick={() => markNotificationRead(n.id)}
+      className={`p-3.5 sm:p-4 rounded-xl border transition-colors cursor-pointer ${
+        !n.read
+          ? 'bg-[#F2FAF5] border-[#BBDCCB]'
+          : 'bg-white border-[#E5ECE7] hover:bg-[#F9FBFA]'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <FramedAvatar
+            src={n.actorAvatarUrl}
+            initials={n.actorInitials}
+            tint={n.actorTint}
+            alt={n.actorName}
+            isOnline={n.actorOnline}
+            size="md"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-[13.5px] leading-relaxed text-[#2D3833]">
+              <strong className="text-[#111815] font-bold">{n.actorName}</strong> {n.text}
+            </p>
+            {n.excerpt && (
+              <div className="mt-2 px-3 py-2 rounded-lg bg-white border border-[#E0E7E2] text-[12.5px] text-[#43504A]">
+                {n.excerpt}
+              </div>
+            )}
+            <div className="mt-1.5 flex items-center gap-3">
+              <span className="text-[11.5px] text-[#64736C]">{n.createdAt}</span>
+              {n.targetPostId && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate('post-detail', { postId: n.targetPostId });
+                  }}
+                  className="text-[11.5px] font-semibold text-[#006B47] hover:underline cursor-pointer"
+                >
+                  مشاهده پست
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {n.previewImageUrl && (
+            <MediaImage
+              src={n.previewImageUrl}
+              alt=""
+              className="w-12 h-12 rounded-lg object-cover border border-[#DEE5E0] hidden sm:block"
+            />
+          )}
+          {n.type === 'follow' && !n.actionTaken && (
+            <CalmButton
+              variant="primary"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                actOnNotification(n.id, 'followed');
+              }}
+            >
+              دنبال کردن
+            </CalmButton>
+          )}
+          {n.type === 'follow' && n.actionTaken === 'followed' && (
+            <CalmBadge tone="emerald">دنبال‌شده</CalmBadge>
+          )}
+          {n.type === 'invite' && !n.actionTaken && (
+            <div className="flex items-center gap-1.5">
+              <CalmButton
+                variant="primary"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  actOnNotification(n.id, 'accepted');
+                }}
+              >
+                پذیرفتن
+              </CalmButton>
+              <CalmButton
+                variant="secondary"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  actOnNotification(n.id, 'rejected');
+                }}
+              >
+                رد کردن
+              </CalmButton>
+            </div>
+          )}
+          {n.type === 'invite' && n.actionTaken && (
+            <CalmBadge tone={n.actionTaken === 'accepted' ? 'emerald' : 'neutral'}>
+              {n.actionTaken === 'accepted' ? 'پذیرفته‌شد' : 'رد شد'}
+            </CalmBadge>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Right Sidebar: Filter Categories + Quick Settings */}
+      <aside className="hidden lg:flex lg:col-span-3 flex-col gap-4 sticky top-20">
+        <section className="calm-card p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-[13.5px] font-bold text-[#111815]">دسته‌بندی اعلان‌ها</h2>
+            {unreadCount > 0 && (
+              <CalmBadge tone="danger">{formatPersianNumber(unreadCount)} جدید</CalmBadge>
+            )}
+          </div>
+          <div className="space-y-1">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setFilter(item.id)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-semibold cursor-pointer ${
+                  filter === item.id
+                    ? 'bg-[#E1F2E9] text-[#005437] border border-[#A8D5BE]'
+                    : 'text-[#43504A] hover:bg-[#F4F7F5] border border-transparent'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+                <span className="tabular-nums text-[11.5px]">{formatPersianNumber(item.count)}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="calm-card p-4 space-y-3.5">
+          <h2 className="text-[13.5px] font-bold text-[#111815]">تنظیمات اعلان</h2>
+          {[
+            { key: 'browserNotifications' as const, label: 'اعلان‌های فوری مرورگر' },
+            { key: 'directMentionAlerts' as const, label: 'اشاره و پاسخ مستقیم' },
+            { key: 'weeklyDigest' as const, label: 'گزارش هفتگی تعامل‌ها' },
+          ].map((s) => (
+            <div key={s.key} className="flex items-center justify-between gap-2">
+              <span className="text-[12.5px] font-medium text-[#43504A]">{s.label}</span>
+              <CalmSwitch
+                checked={state.privacySettings[s.key]}
+                onChange={() => togglePrivacySetting(s.key)}
+                label={s.label}
+              />
+            </div>
+          ))}
+        </section>
+      </aside>
+
+      {/* Center: Grouped Notifications */}
+      <div className="lg:col-span-6 flex flex-col gap-4">
+        <section className="calm-card p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <h1 className="text-xl font-extrabold text-[#111815]">اعلان‌ها</h1>
+              <p className="text-[12.5px] text-[#64736C] mt-0.5">
+                آخرین تعامل‌ها، پاسخ‌ها و رویدادهای شبکه اجتماعی میدان یار
+              </p>
+            </div>
+            <CalmButton variant="secondary" size="sm" onClick={markAllNotificationsRead}>
+              <CheckCheck className="w-4 h-4 text-[#006B47]" />
+              <span>خواندن همه</span>
+            </CalmButton>
+          </div>
+
+          {/* Mobile filter chips */}
+          <div className="mt-3 flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setFilter(item.id)}
+                className={`calm-control px-3 py-1.5 text-[12px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  filter === item.id
+                    ? 'bg-[#E1F2E9] text-[#005437] border-[#A8D5BE]'
+                    : 'bg-white text-[#43504A]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {todayItems.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-[13.5px] font-bold text-[#111815]">امروز</h2>
+              <span className="text-[11.5px] text-[#64736C] tabular-nums">
+                {formatPersianNumber(todayItems.length)} مورد
+              </span>
+            </div>
+            {todayItems.map(renderItem)}
+          </section>
+        )}
+
+        {earlierItems.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-[13.5px] font-bold text-[#111815]">دیروز و این هفته</h2>
+              <span className="text-[11.5px] text-[#64736C]">خوانده‌شده</span>
+            </div>
+            {earlierItems.map(renderItem)}
+          </section>
+        )}
+
+        {filtered.length === 0 && (
+          <div className="calm-card p-8 text-center text-sm font-semibold text-[#64736C]">
+            اعلانی در این فیلتر وجود ندارد.
+          </div>
+        )}
+      </div>
+
+      {/* Left Sidebar: Weekly Summary */}
+      <aside className="hidden lg:flex lg:col-span-3 flex-col gap-4 sticky top-20">
+        <section className="calm-card p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-[13.5px] font-bold text-[#111815]">خلاصه این هفته</h2>
+            <span className="text-[11px] font-semibold text-[#006B47]">۷ روز اخیر</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            {[
+              { label: 'بازدید پروفایل', val: '۱,۴۲۰', color: 'text-[#111815]' },
+              { label: 'پسندیدن جدید', val: '۳۸۴', color: 'text-[#8C2D3D]' },
+              { label: 'دنبال‌کننده تازه', val: '۴۶', color: 'text-[#006B47]' },
+              { label: 'اشاره و پاسخ', val: '۱۹', color: 'text-[#111815]' },
+            ].map((s) => (
+              <div
+                key={s.label}
+                className="p-3 rounded-xl bg-[#F4F7F5] border border-[#E2EAE4]"
+              >
+                <div className={`text-lg font-extrabold tabular-nums ${s.color}`}>{s.val}</div>
+                <div className="text-[11px] text-[#64736C] mt-0.5">{s.label}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="calm-card p-4">
+          <h2 className="text-[13.5px] font-bold text-[#111815] mb-3">پیشنهاد برای شما</h2>
+          <div className="space-y-3">
+            {state.users.slice(5, 8).map((u) => (
+              <div key={u.id} className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FramedAvatar
+                    src={u.avatarUrl}
+                    initials={u.avatarInitials}
+                    tint={u.avatarTint}
+                    alt={u.name}
+                    isOnline={u.isOnline}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-bold truncate">{u.name}</div>
+                    <div className="text-[11px] text-[#64736C] truncate">{u.title}</div>
+                  </div>
+                </div>
+                <CalmButton
+                  variant={u.isFollowing ? 'secondary' : 'primary'}
+                  size="sm"
+                  onClick={() => toggleFollowUser(u.id)}
+                  className={`px-2.5 min-h-[30px] text-[11px] whitespace-nowrap ${
+                    u.isFollowing
+                      ? 'hover:bg-[#F9ECEE] hover:text-[#8C2D3D] hover:border-[#EBCED3]'
+                      : ''
+                  }`}
+                >
+                  {u.isFollowing ? 'دنبال نکردن' : 'دنبال کردن'}
+                </CalmButton>
+              </div>
+            ))}
+          </div>
+        </section>
+      </aside>
+    </div>
+  );
+};

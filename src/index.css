@@ -1,0 +1,355 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Vazirmatn", "Tahoma", system-ui, -apple-system, sans-serif;
+
+  /* Calm Kit Light Mode — Hamnava Iranian Emerald Palette */
+  --color-hn-bg: #F4F7F5;
+  --color-hn-surface: #FFFFFF;
+  --color-hn-surface-soft: #F1F5F2;
+  --color-hn-surface-subtle: #F7FAF8;
+  --color-hn-border: #DEE5E0;
+  --color-hn-border-strong: #C6D3CA;
+
+  --color-hn-primary: #006B47;
+  --color-hn-primary-hover: #005638;
+  --color-hn-primary-soft: #E1F2E9;
+  --color-hn-primary-border: #A8D5BE;
+  --color-hn-primary-text: #005437;
+
+  --color-hn-danger: #8C2D3D;
+  --color-hn-danger-hover: #732331;
+  --color-hn-danger-soft: #F9ECEE;
+  --color-hn-danger-border: #EBCED3;
+
+  --color-hn-warning: #8A5A10;
+  --color-hn-warning-soft: #FBF4E6;
+  --color-hn-warning-border: #EBD8B0;
+
+  --color-hn-ink: #111815;
+  --color-hn-ink-2: #43504A;
+  --color-hn-ink-3: #64736C;
+}
+
+@layer base {
+  html {
+    font-family: "Vazirmatn", "Tahoma", system-ui, -apple-system, sans-serif;
+    direction: rtl;
+    background-color: #F4F7F5;
+    color: #111815;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.dark {
+    background-color: #000000;
+    color: #F5F5F5;
+    color-scheme: dark;
+  }
+
+  body {
+    overflow-x: hidden;
+    background-color: #F4F7F5;
+  }
+
+  html.dark body {
+    background-color: #000000;
+    color: #F5F5F5;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid #006B47;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Calm Kit matte shadows */
+.calm-card {
+  background-color: #FFFFFF;
+  border: 1px solid #DEE5E0;
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(17, 24, 21, 0.03), 0 4px 12px rgba(17, 24, 21, 0.015);
+}
+
+.calm-control {
+  border: 1px solid #D5DDD8;
+  border-radius: 0.5rem;
+  box-shadow: 0 1px 1.5px rgba(17, 24, 21, 0.03);
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.calm-control:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.calm-input {
+  background-color: #FFFFFF;
+  border: 1px solid #D5DDD8;
+  border-radius: 0.5rem;
+  color: #111815;
+  box-shadow: inset 0 1px 2px rgba(17, 24, 21, 0.025);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.calm-input:focus {
+  outline: none;
+  border-color: #006B47;
+  box-shadow: 0 0 0 3px rgba(0, 107, 71, 0.12);
+}
+
+.calm-avatar-frame {
+  padding: 2px;
+  background-color: #FFFFFF;
+  border: 1.5px solid #A8D5BE;
+  border-radius: 0.75rem;
+  box-shadow: 0 2px 6px rgba(0, 84, 55, 0.08);
+}
+
+/* True Pitch-Black Dark Mode overrides */
+html.dark .calm-card {
+  background-color: #0A0A0A;
+  border-color: #222222;
+  box-shadow: none;
+}
+
+html.dark .calm-control {
+  border-color: #2A2A2A;
+}
+
+html.dark .calm-input {
+  background-color: #111111;
+  border-color: #2A2A2A;
+  color: #F5F5F5;
+}
+
+html.dark .calm-input:focus {
+  border-color: #00A870;
+  box-shadow: 0 0 0 3px rgba(0, 168, 112, 0.22);
+}
+
+html.dark .calm-input::placeholder {
+  color: #737373;
+}
+
+html.dark .calm-avatar-frame {
+  background-color: #0A0A0A;
+  border-color: #1E6B4B;
+}
+
+html.dark header,
+html.dark nav.fixed,
+html.dark aside.fixed {
+  background-color: rgba(0, 0, 0, 0.94) !important;
+  border-color: #222222 !important;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/95 {
+  background-color: #0A0A0A;
+}
+
+html.dark .bg-\[\#F4F7F5\],
+html.dark .bg-\[\#F7FAF8\],
+html.dark .bg-\[\#F8FAF8\],
+html.dark .bg-\[\#F9FBFA\],
+html.dark .bg-\[\#F1F5F2\],
+html.dark .bg-\[\#EEF3F0\],
+html.dark .bg-\[\#EEF4F0\] {
+  background-color: #000000;
+}
+
+html.dark .bg-\[\#E1F2E9\],
+html.dark .bg-\[\#EFF7F2\],
+html.dark .bg-\[\#EBF6F0\],
+html.dark .bg-\[\#F2FAF5\],
+html.dark .bg-\[\#F1F7F4\],
+html.dark .bg-\[\#F4F8F6\] {
+  background-color: #0A1F16;
+}
+
+html.dark .bg-\[\#F9ECEE\],
+html.dark .bg-\[\#FBF4F5\],
+html.dark .bg-\[\#FBF7F8\] {
+  background-color: #220F13;
+}
+
+html.dark .text-\[\#111815\],
+html.dark .text-\[\#1D2722\] {
+  color: #F5F5F5;
+}
+
+html.dark .text-\[\#2D3833\],
+html.dark .text-\[\#43504A\] {
+  color: #D4D4D4;
+}
+
+html.dark .text-\[\#64736C\] {
+  color: #9A9A9A;
+}
+
+html.dark .text-\[\#005437\] {
+  color: #5CE0A8;
+}
+
+html.dark .text-\[\#006B47\] {
+  color: #34D399;
+}
+
+html.dark .text-\[\#8C2D3D\] {
+  color: #F87171;
+}
+
+html.dark .border-\[\#DEE5E0\],
+html.dark .border-\[\#D5DDD8\],
+html.dark .border-\[\#E5ECE7\],
+html.dark .border-\[\#EDF2EE\],
+html.dark .border-\[\#E0E7E2\],
+html.dark .border-\[\#D8E5DD\] {
+  border-color: #222222;
+}
+
+html.dark .border-\[\#A8D5BE\],
+html.dark .border-\[\#BBDCCB\],
+html.dark .border-\[\#C6E2D2\],
+html.dark .border-\[\#CDE3D7\] {
+  border-color: #1A5C40;
+}
+
+html.dark .border-\[\#EBCED3\] {
+  border-color: #5C222D;
+}
+
+html.dark .hover\:bg-\[\#F4F7F5\]:hover,
+html.dark .hover\:bg-\[\#F7FAF8\]:hover,
+html.dark .hover\:bg-\[\#F9FBFA\]:hover {
+  background-color: #171717;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Ambient Iranian Tricolor Neon Halo (top green -> middle white -> bottom red) */
+.iran-flag-aura {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  background:
+    /* Top-right & top-left soft emerald green neon wash */
+    radial-gradient(ellipse 46% 42% at 0% 8%, rgba(35, 159, 64, 0.24) 0%, rgba(35, 159, 64, 0.08) 45%, transparent 76%),
+    radial-gradient(ellipse 46% 42% at 100% 8%, rgba(35, 159, 64, 0.24) 0%, rgba(35, 159, 64, 0.08) 45%, transparent 76%),
+    /* Subtle top edge green tint */
+    linear-gradient(180deg, rgba(35, 159, 64, 0.14) 0%, rgba(255, 255, 255, 0.08) 32%, rgba(255, 255, 255, 0.28) 50%, rgba(255, 255, 255, 0.06) 68%, rgba(218, 0, 0, 0.12) 100%),
+    /* Middle soft white pearl margin glow */
+    radial-gradient(ellipse 32% 36% at 0% 50%, rgba(255, 255, 255, 0.85) 0%, transparent 75%),
+    radial-gradient(ellipse 32% 36% at 100% 50%, rgba(255, 255, 255, 0.85) 0%, transparent 75%),
+    /* Bottom-right & bottom-left soft crimson red neon wash */
+    radial-gradient(ellipse 46% 42% at 0% 94%, rgba(218, 0, 0, 0.20) 0%, rgba(218, 0, 0, 0.07) 45%, transparent 76%),
+    radial-gradient(ellipse 46% 42% at 100% 94%, rgba(218, 0, 0, 0.20) 0%, rgba(218, 0, 0, 0.07) 45%, transparent 76%);
+}
+
+html.dark .iran-flag-aura {
+  background:
+    radial-gradient(ellipse 44% 40% at 0% 8%, rgba(16, 185, 129, 0.26) 0%, rgba(16, 185, 129, 0.08) 48%, transparent 78%),
+    radial-gradient(ellipse 44% 40% at 100% 8%, rgba(16, 185, 129, 0.26) 0%, rgba(16, 185, 129, 0.08) 48%, transparent 78%),
+    radial-gradient(ellipse 34% 32% at 0% 50%, rgba(255, 255, 255, 0.10) 0%, transparent 74%),
+    radial-gradient(ellipse 34% 32% at 100% 50%, rgba(255, 255, 255, 0.10) 0%, transparent 74%),
+    radial-gradient(ellipse 44% 40% at 0% 94%, rgba(239, 68, 68, 0.24) 0%, rgba(239, 68, 68, 0.07) 48%, transparent 78%),
+    radial-gradient(ellipse 44% 40% at 100% 94%, rgba(239, 68, 68, 0.24) 0%, rgba(239, 68, 68, 0.07) 48%, transparent 78%);
+}
+
+.iran-flag-edge-right,
+.iran-flag-edge-left {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  pointer-events: none;
+  z-index: 50;
+  background: linear-gradient(
+    180deg,
+    rgba(35, 159, 64, 0.85) 0%,
+    rgba(35, 159, 64, 0.65) 31%,
+    rgba(255, 255, 255, 0.92) 38%,
+    rgba(255, 255, 255, 0.92) 62%,
+    rgba(218, 0, 0, 0.65) 69%,
+    rgba(218, 0, 0, 0.85) 100%
+  );
+  opacity: 0.72;
+}
+
+.iran-flag-edge-right {
+  right: 0;
+  box-shadow: -2px 0 14px rgba(35, 159, 64, 0.28), -2px 0 28px rgba(218, 0, 0, 0.18);
+}
+
+.iran-flag-edge-left {
+  left: 0;
+  box-shadow: 2px 0 14px rgba(35, 159, 64, 0.28), 2px 0 28px rgba(218, 0, 0, 0.18);
+}
+
+html.dark .iran-flag-edge-right,
+html.dark .iran-flag-edge-left {
+  width: 2.5px;
+  opacity: 0.82;
+  background: linear-gradient(
+    180deg,
+    rgba(16, 185, 129, 0.95) 0%,
+    rgba(16, 185, 129, 0.70) 31%,
+    rgba(255, 255, 255, 0.82) 38%,
+    rgba(255, 255, 255, 0.82) 62%,
+    rgba(239, 68, 68, 0.72) 69%,
+    rgba(239, 68, 68, 0.95) 100%
+  );
+}
+
+/* Soft Telegram-style chat wallpaper */
+.telegram-chat-bg {
+  background-color: #E7F0EC;
+  background-image:
+    radial-gradient(rgba(0, 107, 71, 0.09) 1px, transparent 1px),
+    radial-gradient(ellipse 65% 45% at 85% 15%, rgba(35, 159, 64, 0.10), transparent 70%),
+    radial-gradient(ellipse 65% 45% at 15% 85%, rgba(218, 0, 0, 0.06), transparent 70%);
+  background-size: 20px 20px, 100% 100%, 100% 100%;
+}
+
+html.dark .telegram-chat-bg {
+  background-color: #030303;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    radial-gradient(ellipse 65% 45% at 85% 15%, rgba(16, 185, 129, 0.11), transparent 70%),
+    radial-gradient(ellipse 65% 45% at 15% 85%, rgba(239, 68, 68, 0.08), transparent 70%);
+  background-size: 22px 22px, 100% 100%, 100% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

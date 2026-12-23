@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="میدان یار">
+  <rect width="512" height="512" rx="112" fill="#006B47"/>
+  <path d="M132 162c0-24 20-44 44-44h160c24 0 44 20 44 44v132c0 24-20 44-44 44H246l-76 62c-9 7-22 1-22-11v-51h-16c-24 0-44-20-44-44V162z" fill="#FFFFFF"/>
+  <rect x="190" y="188" width="132" height="22" rx="11" fill="#006B47"/>
+  <rect x="190" y="232" width="90" height="22" rx="11" fill="#006B47" opacity="0.72"/>
+  <circle cx="310" cy="243" r="11" fill="#8C2D3D"/>
+</svg>

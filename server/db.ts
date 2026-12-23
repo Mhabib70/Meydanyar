@@ -1,0 +1,182 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  INITIAL_AUDIT_LOGS,
+  INITIAL_COMMENTS,
+  INITIAL_CONTESTS,
+  INITIAL_CONVERSATIONS,
+  INITIAL_CURRENT_USER,
+  INITIAL_EVENTS,
+  INITIAL_FRIEND_REQUESTS,
+  INITIAL_GROUP_REPORTS,
+  INITIAL_GROUPS,
+  INITIAL_MODERATION_CASES,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_POSTS,
+  INITIAL_PRIVACY_SETTINGS,
+  INITIAL_SESSIONS,
+  INITIAL_SYSTEM_SETTINGS,
+  INITIAL_USERS,
+  INITIAL_VERIFICATION_REQUESTS,
+} from '../src/data/seedData.ts';
+import type {
+  ActiveSession,
+  AuditLogItem,
+  CommunityGroup,
+  ContestItem,
+  Conversation,
+  FriendRequest,
+  GatheringEvent,
+  GroupReport,
+  ModerationCase,
+  NotificationItem,
+  PostComment,
+  PostDraft,
+  PostItem,
+  SystemSettings,
+  UserAccount,
+  UserPrivacySettings,
+  VerificationRequest,
+} from '../src/types/hamnava.ts';
+
+export interface StoredCredential {
+  userId: string;
+  passwordHash: string;
+}
+
+export interface StoredSession {
+  tokenHash: string;
+  userId: string;
+  isAdmin: boolean;
+  createdAt: number;
+  expiresAt: number;
+  device: string;
+}
+
+export interface ServerDatabase {
+  users: UserAccount[];
+  posts: PostItem[];
+  comments: PostComment[];
+  conversations: Conversation[];
+  notifications: NotificationItem[];
+  friendRequests: FriendRequest[];
+  groups: CommunityGroup[];
+  events: GatheringEvent[];
+  contests: ContestItem[];
+  cases: ModerationCase[];
+  groupReports: GroupReport[];
+  verificationRequests: VerificationRequest[];
+  auditLogs: AuditLogItem[];
+  systemSettings: SystemSettings;
+  privacyByUser: Record<string, UserPrivacySettings>;
+  sessionsList: ActiveSession[];
+  draftsByUser: Record<string, PostDraft[]>;
+  blockedByUser: Record<string, string[]>;
+  mutedByUser: Record<string, string[]>;
+  followingByUser: Record<string, string[]>;
+  credentials: Record<string, StoredCredential>;
+  authSessions: StoredSession[];
+  adminPasswordHash: string | null;
+}
+
+export const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
+const DB_FILE = path.resolve(DATA_DIR, 'hamnava-db.json');
+
+function ensureDirs() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+export function createSeedDatabase(): ServerDatabase {
+  const now = Date.now();
+  const contests: ContestItem[] = structuredClone(INITIAL_CONTESTS).map((c) => ({
+    ...c,
+    endsAt:
+      c.status === 'active'
+        ? now + c.remainingSeconds * 1000
+        : undefined,
+  }));
+
+  const defaultFollowing = INITIAL_USERS.filter((u) => u.isFollowing).map((u) => u.id);
+
+  return {
+    users: structuredClone(INITIAL_USERS),
+    posts: structuredClone(INITIAL_POSTS),
+    comments: structuredClone(INITIAL_COMMENTS),
+    conversations: structuredClone(INITIAL_CONVERSATIONS),
+    notifications: structuredClone(INITIAL_NOTIFICATIONS),
+    friendRequests: structuredClone(INITIAL_FRIEND_REQUESTS),
+    groups: structuredClone(INITIAL_GROUPS),
+    events: structuredClone(INITIAL_EVENTS),
+    contests,
+    cases: structuredClone(INITIAL_MODERATION_CASES),
+    groupReports: structuredClone(INITIAL_GROUP_REPORTS),
+    verificationRequests: structuredClone(INITIAL_VERIFICATION_REQUESTS),
+    auditLogs: structuredClone(INITIAL_AUDIT_LOGS),
+    systemSettings: structuredClone(INITIAL_SYSTEM_SETTINGS),
+    privacyByUser: {
+      [INITIAL_CURRENT_USER.id]: structuredClone(INITIAL_PRIVACY_SETTINGS),
+    },
+    sessionsList: structuredClone(INITIAL_SESSIONS),
+    draftsByUser: {},
+    blockedByUser: {},
+    mutedByUser: {},
+    followingByUser: {
+      [INITIAL_CURRENT_USER.id]: defaultFollowing,
+    },
+    credentials: {},
+    authSessions: [],
+    adminPasswordHash: null,
+  };
+}
+
+let cachedDb: ServerDatabase | null = null;
+
+export function getDb(): ServerDatabase {
+  ensureDirs();
+  if (cachedDb) return cachedDb;
+  if (fs.existsSync(DB_FILE)) {
+    try {
+      const raw = fs.readFileSync(DB_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<ServerDatabase>;
+      const seed = createSeedDatabase();
+      cachedDb = {
+        ...seed,
+        ...parsed,
+        draftsByUser: parsed.draftsByUser ?? {},
+        blockedByUser: parsed.blockedByUser ?? {},
+        mutedByUser: parsed.mutedByUser ?? {},
+        followingByUser: parsed.followingByUser ?? seed.followingByUser,
+        credentials: parsed.credentials ?? {},
+        authSessions: parsed.authSessions ?? [],
+        adminPasswordHash: parsed.adminPasswordHash ?? null,
+      };
+      return cachedDb;
+    } catch {
+      // Fallback to fresh seed if JSON file was corrupted
+    }
+  }
+  cachedDb = createSeedDatabase();
+  saveDb(cachedDb);
+  return cachedDb;
+}
+
+export function saveDb(db: ServerDatabase): void {
+  ensureDirs();
+  cachedDb = db;
+  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+export function resetDb(): ServerDatabase {
+  const fresh = createSeedDatabase();
+  // Preserve admin password claim so reset doesn't reopen unauthenticated admin takeover
+  const prev = cachedDb;
+  if (prev?.adminPasswordHash) {
+    fresh.adminPasswordHash = prev.adminPasswordHash;
+  }
+  saveDb(fresh);
+  return fresh;
+}
