@@ -59,12 +59,35 @@ async function api(port: number, route: string, body?: unknown) {
   return { status: response.status, data: await response.json() };
 }
 
-test('Prisma AppState persists data across server restarts', { skip: !isLoopbackDatabaseUrl(databaseUrl) }, async () => {
+test('Prisma migrates AppState to relational records and persists across restarts', { skip: !isLoopbackDatabaseUrl(databaseUrl) }, async () => {
   assert(databaseUrl);
   const dataDir = await mkdtemp(path.join(tmpdir(), 'meydanyar-prisma-test-'));
   const port = await getFreePort();
   const { PrismaClient } = await import('@prisma/client');
   const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+  const clearDatabase = () => prisma.$transaction([
+    prisma.appState.deleteMany(),
+    prisma.userRecord.deleteMany(),
+    prisma.postRecord.deleteMany(),
+    prisma.commentRecord.deleteMany(),
+    prisma.conversationRecord.deleteMany(),
+    prisma.notificationRecord.deleteMany(),
+    prisma.friendRequestRecord.deleteMany(),
+    prisma.groupRecord.deleteMany(),
+    prisma.eventRecord.deleteMany(),
+    prisma.contestRecord.deleteMany(),
+    prisma.moderationCaseRecord.deleteMany(),
+    prisma.groupReportRecord.deleteMany(),
+    prisma.verificationRequestRecord.deleteMany(),
+    prisma.auditLogRecord.deleteMany(),
+    prisma.credentialRecord.deleteMany(),
+    prisma.authSessionRecord.deleteMany(),
+    prisma.totpRecord.deleteMany(),
+    prisma.authChallengeRecord.deleteMany(),
+    prisma.pushSubscriptionRecord.deleteMany(),
+    prisma.keyValueRecord.deleteMany(),
+    prisma.metadataRecord.deleteMany(),
+  ]);
   let child: ReturnType<typeof spawn> | undefined;
   let logs = '';
   const env = {
@@ -90,7 +113,12 @@ test('Prisma AppState persists data across server restarts', { skip: !isLoopback
   };
 
   try {
-    await prisma.appState.deleteMany();
+    await clearDatabase();
+    const { createSeedDatabase } = await import('./db.ts');
+    const seed = createSeedDatabase();
+    await prisma.appState.create({
+      data: { id: 1, data: JSON.parse(JSON.stringify(seed)) },
+    });
     const firstServer = await startServer();
     const registration = await api(port, '/api/auth/register', {
       name: 'کاربر آزمون Prisma',
@@ -99,8 +127,11 @@ test('Prisma AppState persists data across server restarts', { skip: !isLoopback
       password: 'password-prisma-123',
     });
     assert.equal(registration.status, 201);
+    assert((await prisma.userRecord.count()) > 0);
+    assert.equal(await prisma.appState.count(), 1);
     await stopServer(firstServer);
     child = undefined;
+    await prisma.appState.deleteMany();
 
     await startServer();
     const login = await api(port, '/api/auth/login', {
@@ -111,7 +142,7 @@ test('Prisma AppState persists data across server restarts', { skip: !isLoopback
     assert.equal(login.data.user.handle, '@prisma_test_user');
   } finally {
     if (child) await stopServer(child);
-    await prisma.appState.deleteMany();
+    await clearDatabase();
     await prisma.$disconnect();
     await rm(dataDir, { recursive: true, force: true });
   }

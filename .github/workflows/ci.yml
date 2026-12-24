@@ -13,6 +13,7 @@ jobs:
         with:
           bun-version: 1.4.0
       - run: bun install --frozen-lockfile
+      - run: DATABASE_URL=postgresql://user:user@127.0.0.1:5432/meydanyar bunx prisma validate
       - run: bunx prisma generate
       - run: bun run lint
       - run: bun test

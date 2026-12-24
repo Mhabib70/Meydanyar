@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AtSign,
   Bell,
@@ -8,6 +8,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
+import { apiRequest } from '../../utils/apiClient';
 import { formatPersianNumber } from '../../utils/hamnavaLogic';
 import {
   CalmBadge,
@@ -16,6 +17,15 @@ import {
   FramedAvatar,
   MediaImage,
 } from '../ui/CalmKit';
+
+const pushKeyToUint8Array = (value: string): ArrayBuffer => {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+  const raw = window.atob(padded);
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+  return bytes.buffer as ArrayBuffer;
+};
 
 export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const {
@@ -33,6 +43,74 @@ export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
   );
+  const [pushConfigured, setPushConfigured] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ configured: boolean }>('/api/push/config')
+      .then((config) => {
+        if (active) setPushConfigured(config.configured);
+      })
+      .catch(() => undefined);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((registration) => registration.pushManager.getSubscription())
+        .then((subscription) => {
+          if (active) setPushSubscribed(Boolean(subscription));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handlePushToggle = async () => {
+    if (!pushConfigured) {
+      pushToast('Web Push با VAPID در سرور تنظیم نشده است.', 'info');
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      if (pushSubscribed) {
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          await apiRequest('/api/push/subscriptions', {
+            method: 'DELETE',
+            body: JSON.stringify({ endpoint: subscription.endpoint }),
+          });
+          await subscription.unsubscribe();
+        }
+        setPushSubscribed(false);
+        pushToast('اشتراک Push مرورگر لغو شد.', 'info');
+        return;
+      }
+      const permission = Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+      setNotificationPermission(permission);
+      if (permission !== 'granted') throw new Error('دسترسی اعلان مرورگر داده نشد.');
+      const config = await apiRequest<{ configured: boolean; publicKey: string | null }>('/api/push/config');
+      if (!config.configured || !config.publicKey) throw new Error('کلید VAPID در دسترس نیست.');
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: pushKeyToUint8Array(config.publicKey),
+      });
+      await apiRequest('/api/push/subscriptions', {
+        method: 'POST',
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+      setPushSubscribed(true);
+      pushToast('اشتراک Web Push با موفقیت ثبت شد.');
+    } catch (error) {
+      pushToast((error as Error).message || 'ثبت اشتراک Push انجام نشد.', 'error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const handleBrowserNotifications = async () => {
     if (typeof Notification === 'undefined') {
@@ -239,6 +317,23 @@ export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
           {notificationPermission === 'unsupported' && (
             <p className="text-[11px] text-[#64736C]">این مرورگر از اعلان‌های سیستمی پشتیبانی نمی‌کند.</p>
           )}
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[12.5px] font-medium text-[#43504A]">Web Push مرورگر</span>
+              <div className="text-[10.5px] text-[#64736C] mt-0.5">
+                {pushConfigured ? 'ارسال حتی هنگام بسته بودن برنامه' : 'نیازمند تنظیم VAPID در سرور'}
+              </div>
+            </div>
+            <CalmButton
+              type="button"
+              variant={pushSubscribed ? 'danger' : 'secondary'}
+              size="sm"
+              disabled={pushBusy || !state.isAuthenticated}
+              onClick={() => void handlePushToggle()}
+            >
+              {pushBusy ? 'در حال پردازش...' : pushSubscribed ? 'لغو اشتراک' : 'فعال‌سازی Push'}
+            </CalmButton>
+          </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12.5px] font-medium text-[#43504A]">اشاره و پاسخ مستقیم</span>
             <CalmSwitch

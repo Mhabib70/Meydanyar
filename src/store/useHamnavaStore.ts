@@ -396,6 +396,7 @@ export function useHamnavaStore() {
           token?: string;
           isAdmin?: boolean;
           requiresTotp?: boolean;
+          requiresSms?: boolean;
           challengeToken?: string;
         }>('/api/auth/login', {
           method: 'POST',
@@ -403,6 +404,9 @@ export function useHamnavaStore() {
         });
         if (res.requiresTotp && res.challengeToken) {
           return { ok: true, requiresTotp: true, challengeToken: res.challengeToken };
+        }
+        if (res.requiresSms && res.challengeToken) {
+          return { ok: true, requiresSms: true, challengeToken: res.challengeToken };
         }
         if (!res.token) throw new Error('پاسخ ورود سرور معتبر نیست.');
         setAuthToken(res.token);
@@ -432,6 +436,26 @@ export function useHamnavaStore() {
         setAuthToken(res.token);
         await refreshFromServer();
         pushToast('ورود با احراز هویت دوم مرحله‌ای انجام شد.');
+        return { ok: true, isAdmin: Boolean(res.isAdmin) };
+      } catch (err) {
+        const msg = (err as Error).message;
+        pushToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+    },
+    [pushToast, refreshFromServer]
+  );
+
+  const loginWithSms = useCallback(
+    async (payload: { challengeToken: string; code: string }) => {
+      try {
+        const res = await apiRequest<{ token: string; isAdmin?: boolean }>('/api/auth/login/sms', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setAuthToken(res.token);
+        await refreshFromServer();
+        pushToast('ورود با کد پیامکی انجام شد.');
         return { ok: true, isAdmin: Boolean(res.isAdmin) };
       } catch (err) {
         const msg = (err as Error).message;
@@ -1389,6 +1413,7 @@ export function useHamnavaStore() {
     register,
     login,
     loginWithTotp,
+    loginWithSms,
     logout,
     loginAdmin,
     uploadImageFile,

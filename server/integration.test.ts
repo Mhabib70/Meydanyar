@@ -182,6 +182,25 @@ test('authentication and per-user isolation integration', async () => {
     const messageB = sharedConversationB.messages.find((item: any) => item.id === message.data.id);
     assert.equal(messageB.isMine, true);
 
+    const notificationPost = await api(port, '/api/posts', {
+      method: 'POST',
+      token: tokenA,
+      body: { content: 'پست آزمون اعلان واقعی' },
+    });
+    assert.equal(notificationPost.status, 201);
+    const likeForNotification = await api(port, `/api/posts/${notificationPost.data.id}/like`, {
+      method: 'POST',
+      token: tokenB,
+    });
+    assert.equal(likeForNotification.status, 200);
+    const bootstrapAWithNotification = await api(port, '/api/bootstrap', { token: tokenA });
+    assert.equal(
+      bootstrapAWithNotification.data.notifications.some(
+        (notification: any) => notification.type === 'like' && notification.targetPostId === notificationPost.data.id
+      ),
+      true
+    );
+
     const adminLogin = await api(port, '/api/admin/login', {
       method: 'POST',
       body: { password: 'test-admin-passcode-123' },
@@ -190,6 +209,12 @@ test('authentication and per-user isolation integration', async () => {
     const adminToken = adminLogin.data.token as string;
     const adminBootstrap = await api(port, '/api/bootstrap', { token: adminToken });
     assert.equal(adminBootstrap.data.auth.isAdmin, true);
+    const backup = await api(port, '/api/admin/system/backup', { token: adminToken });
+    assert.equal(backup.status, 200);
+    assert.equal(backup.data.credentials, '[REDACTED]');
+    assert.equal(backup.data.authSessions, '[REDACTED]');
+    assert.equal(backup.data.totpByUser, '[REDACTED]');
+    assert.equal(backup.data.pushSubscriptions, '[REDACTED]');
 
     const rateLimited = [];
     for (let attempt = 0; attempt < 5; attempt += 1) {

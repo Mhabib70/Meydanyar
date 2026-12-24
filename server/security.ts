@@ -349,7 +349,7 @@ export function isSafeImageUrl(url: unknown): string | undefined {
   if (typeof url !== 'string') return undefined;
   const trimmed = url.trim();
   if (!trimmed) return undefined;
-  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/src/assets/')) {
+  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/api/files/') || trimmed.startsWith('/src/assets/')) {
     return trimmed;
   }
   return undefined;

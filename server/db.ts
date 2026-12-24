@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Prisma } from '@prisma/client';
 import {
   INITIAL_AUDIT_LOGS,
   INITIAL_COMMENTS,
@@ -64,6 +63,17 @@ export interface AuthChallenge {
   userId: string;
   expiresAt: number;
   attempts: number;
+  method?: 'totp' | 'sms';
+  codeHash?: string;
+}
+
+export interface StoredPushSubscription {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  createdAt: number;
 }
 
 export interface PostActivity {
@@ -103,6 +113,7 @@ export interface ServerDatabase {
   authSessions: StoredSession[];
   totpByUser: Record<string, StoredTotp>;
   authChallenges: AuthChallenge[];
+  pushSubscriptions: StoredPushSubscription[];
 }
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -158,6 +169,7 @@ export function createSeedDatabase(): ServerDatabase {
     authSessions: [],
     totpByUser: {},
     authChallenges: [],
+    pushSubscriptions: [],
   };
 }
 
@@ -211,6 +223,7 @@ export function migrateDatabase(parsed: Partial<ServerDatabase>, seed: ServerDat
     authSessions: parsed.authSessions ?? [],
     totpByUser: parsed.totpByUser ?? {},
     authChallenges: parsed.authChallenges ?? [],
+    pushSubscriptions: parsed.pushSubscriptions ?? [],
   };
 }
 
@@ -235,12 +248,15 @@ export function refreshContestSchedule(db: ServerDatabase): boolean {
   return changed;
 }
 
-function toJsonData(db: ServerDatabase): Prisma.InputJsonObject {
-  return JSON.parse(JSON.stringify(db)) as Prisma.InputJsonObject;
-}
-
 async function loadPrismaDb(): Promise<ServerDatabase | null> {
   if (!process.env.DATABASE_URL) return null;
+  const { loadRelationalDb } = await import('./relational.ts');
+  try {
+    const relational = await loadRelationalDb();
+    if (relational) return migrateDatabase(relational, createSeedDatabase());
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'P2021') throw error;
+  }
   const { prisma } = await import('./prisma.ts');
   const row = await prisma.appState.findUnique({ where: { id: 1 } });
   if (!row) return null;
@@ -281,13 +297,8 @@ export async function getDb(): Promise<ServerDatabase> {
 export async function saveDb(db: ServerDatabase): Promise<void> {
   cachedDb = db;
   if (process.env.DATABASE_URL) {
-    const { prisma } = await import('./prisma.ts');
-    const data = toJsonData(db);
-    await prisma.appState.upsert({
-      where: { id: 1 },
-      update: { data },
-      create: { id: 1, data },
-    });
+    const { saveRelationalDb } = await import('./relational.ts');
+    await saveRelationalDb(db);
     return;
   }
   ensureDirs();

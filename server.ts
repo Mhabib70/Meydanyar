@@ -12,6 +12,7 @@ import type {
   ContestItem,
   Conversation,
   ModerationCase,
+  NotificationItem,
   PostComment,
   PostItem,
   UserAccount,
@@ -27,6 +28,9 @@ import {
 import { clearDbCache, getDb, resetDb, saveDb, UPLOADS_DIR } from './server/db.ts';
 import type { PostActivity, ServerDatabase, StoredSession } from './server/db.ts';
 import { clearRateLimitBuckets, createRateLimit } from './server/rateLimit.ts';
+import { isSmsConfigured, sendSmsOtp } from './server/sms.ts';
+import { deliverPushNotification, getPushPublicKey, isPushConfigured, validatePushSubscription } from './server/push.ts';
+import { getS3Object, isS3Configured, putS3Object } from './server/storage.ts';
 import {
   createSessionToken,
   detectImageExtensionFromMagic,
@@ -100,6 +104,51 @@ function addAudit(
     kind,
   });
   if (db.auditLogs.length > 80) db.auditLogs.length = 80;
+}
+
+async function createNotification(
+  db: ServerDatabase,
+  input: {
+    userId: string;
+    type: NotificationItem['type'];
+    text: string;
+    actor?: UserAccount;
+    targetPostId?: string;
+    excerpt?: string;
+    url?: string;
+  }
+): Promise<void> {
+  const actorName = input.actor?.name || 'میدان‌یار';
+  const notification: NotificationItem = {
+    id: `n-${Date.now()}-${crypto.randomInt(100, 999)}`,
+    userId: input.userId,
+    type: input.type,
+    actorUserId: input.actor?.id,
+    actorName,
+    actorAvatarUrl: input.actor?.avatarUrl,
+    actorInitials: input.actor?.avatarInitials || 'می',
+    actorTint: input.actor?.avatarTint || '#006B47',
+    actorOnline: input.actor?.isOnline ?? false,
+    text: input.text,
+    excerpt: input.excerpt,
+    createdAt: 'هم‌اکنون',
+    group: 'today',
+    read: false,
+    targetPostId: input.targetPostId,
+  };
+  db.notifications.unshift(notification);
+  const privacy = db.privacyByUser[input.userId];
+  const allowsMentionAlerts = input.type !== 'mention' && input.type !== 'comment' || privacy?.directMentionAlerts !== false;
+  if (privacy?.browserNotifications !== false && allowsMentionAlerts) {
+    try {
+      await deliverPushNotification(db, input.userId, {
+        title: 'میدان‌یار',
+        body: `${actorName} ${input.text}`,
+        url: input.url || (input.targetPostId ? `/post/${input.targetPostId}` : '/notifications'),
+        tag: notification.id,
+      });
+    } catch {}
+  }
 }
 
 function ensureAdminUser(db: ServerDatabase): UserAccount {
@@ -177,6 +226,30 @@ function issueSession(db: ServerDatabase, userId: string, isAdmin: boolean, devi
     device,
   });
   return token;
+}
+
+async function createSmsChallenge(db: ServerDatabase, user: UserAccount): Promise<string> {
+  if (!user.phone) throw new Error('User phone is missing');
+  const code = crypto.randomInt(100_000, 1_000_000).toString().padStart(6, '0');
+  const challengeToken = createSessionToken();
+  db.authChallenges = db.authChallenges.filter((challenge) => challenge.expiresAt > Date.now());
+  db.authChallenges.push({
+    tokenHash: hashToken(challengeToken),
+    userId: user.id,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+    attempts: 0,
+    method: 'sms',
+    codeHash: hashToken(code),
+  });
+  await saveDb(db);
+  try {
+    await sendSmsOtp(user.phone, code);
+  } catch (error) {
+    db.authChallenges = db.authChallenges.filter((challenge) => challenge.tokenHash !== hashToken(challengeToken));
+    await saveDb(db);
+    throw error;
+  }
+  return challengeToken;
 }
 
 async function resolveSession(req: AuthRequest, _res: Response, next: NextFunction): Promise<void> {
@@ -485,6 +558,22 @@ async function startServer() {
     res.sendFile(resolved);
   });
 
+  app.get('/api/files/:filename', async (req, res) => {
+    if (!isS3Configured() || !/^[A-Za-z0-9.-]+$/.test(req.params.filename)) {
+      res.status(404).send('Not found');
+      return;
+    }
+    try {
+      const object = await getS3Object(`uploads/${req.params.filename}`);
+      res.setHeader('Content-Type', object.contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(object.body);
+    } catch {
+      res.status(404).send('Not found');
+    }
+  });
+
   // --- Real-Time SSE Stream ---
   app.get('/api/events', async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -651,9 +740,20 @@ async function startServer() {
         userId: user.id,
         expiresAt: Date.now() + 5 * 60 * 1000,
         attempts: 0,
+        method: 'totp',
       });
       await saveDb(db);
       res.json({ requiresTotp: true, challengeToken });
+      return;
+    }
+
+    if (isSmsConfigured() && user.phone) {
+      try {
+        const challengeToken = await createSmsChallenge(db, user);
+        res.json({ requiresSms: true, challengeToken });
+      } catch {
+        res.status(502).json({ error: 'ارسال کد پیامکی انجام نشد؛ دوباره تلاش کنید.' });
+      }
       return;
     }
 
@@ -673,7 +773,7 @@ async function startServer() {
     const challengeToken = sanitizeTextInput(req.body?.challengeToken, 200);
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
     const challenge = db.authChallenges.find((item) => item.tokenHash === hashToken(challengeToken));
-    if (!challenge || challenge.expiresAt <= Date.now()) {
+    if (!challenge || challenge.expiresAt <= Date.now() || challenge.method === 'sms') {
       res.status(401).json({ error: 'درخواست ورود منقضی شده است؛ دوباره وارد شوید.' });
       return;
     }
@@ -697,6 +797,39 @@ async function startServer() {
       sanitizeTextInput(req.headers['user-agent'], 80) || 'مرورگر وب'
     );
     addAudit(db, user.name, 'ورود با احراز هویت دوم مرحله‌ای', 'success');
+    await saveDb(db);
+    res.json({ token, user, isAdmin: false });
+  });
+
+  app.post('/api/auth/login/sms', totpLoginRateLimit, async (req, res) => {
+    const db = await getDb();
+    const challengeToken = sanitizeTextInput(req.body?.challengeToken, 200);
+    const code = typeof req.body?.code === 'string' ? req.body.code.replace(/\D/g, '') : '';
+    const challenge = db.authChallenges.find((item) => item.tokenHash === hashToken(challengeToken));
+    if (!challenge || challenge.method !== 'sms' || challenge.expiresAt <= Date.now()) {
+      res.status(401).json({ error: 'درخواست ورود پیامکی منقضی شده است.' });
+      return;
+    }
+    const user = db.users.find((item) => item.id === challenge.userId);
+    if (!user || user.status === 'suspended' || !challenge.codeHash) {
+      res.status(401).json({ error: 'درخواست ورود پیامکی معتبر نیست.' });
+      return;
+    }
+    const valid = code.length === 6 && timingSafeStringEqual(hashToken(code), challenge.codeHash);
+    if (challenge.attempts >= 5 || !valid) {
+      challenge.attempts += 1;
+      await saveDb(db);
+      res.status(401).json({ error: 'کد پیامکی معتبر نیست.' });
+      return;
+    }
+    db.authChallenges = db.authChallenges.filter((item) => item.tokenHash !== challenge.tokenHash);
+    const token = issueSession(
+      db,
+      user.id,
+      false,
+      sanitizeTextInput(req.headers['user-agent'], 80) || 'مرورگر وب'
+    );
+    addAudit(db, user.name, 'ورود با کد پیامکی', 'success');
     await saveDb(db);
     res.json({ token, user, isAdmin: false });
   });
@@ -798,6 +931,55 @@ async function startServer() {
     });
   });
 
+  app.get('/api/push/config', async (_req, res) => {
+    res.json({
+      configured: isPushConfigured(),
+      publicKey: isPushConfigured() ? getPushPublicKey() : null,
+    });
+  });
+
+  app.post('/api/push/subscriptions', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
+    if (!isPushConfigured()) {
+      res.status(503).json({ error: 'Web Push با VAPID در سرور تنظیم نشده است.' });
+      return;
+    }
+    const subscription = validatePushSubscription(req.body?.subscription);
+    if (!subscription) {
+      res.status(400).json({ error: 'اشتراک Push معتبر نیست.' });
+      return;
+    }
+    const userId = req.authUser!.id;
+    const existing = db.pushSubscriptions.find((item) => item.endpoint === subscription.endpoint);
+    if (existing && existing.userId !== userId) {
+      res.status(409).json({ error: 'این endpoint متعلق به حساب دیگری است.' });
+      return;
+    }
+    if (existing) {
+      existing.p256dh = subscription.p256dh;
+      existing.auth = subscription.auth;
+    } else {
+      db.pushSubscriptions.push({
+        id: crypto.randomUUID(),
+        userId,
+        ...subscription,
+        createdAt: Date.now(),
+      });
+    }
+    await saveDb(db);
+    res.status(201).json({ ok: true });
+  });
+
+  app.delete('/api/push/subscriptions', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : '';
+    db.pushSubscriptions = db.pushSubscriptions.filter(
+      (subscription) => subscription.userId !== req.authUser!.id || subscription.endpoint !== endpoint
+    );
+    await saveDb(db);
+    res.json({ ok: true });
+  });
+
   // --- Admin Status & Login ---
   app.get('/api/admin/status', async (req: AuthRequest, res) => {
     const db = await getDb();
@@ -868,6 +1050,16 @@ async function startServer() {
       return;
     }
     const filename = `${crypto.randomUUID()}.${detectedExt}`;
+    if (isS3Configured()) {
+      const contentType = detectedExt === 'jpg' ? 'image/jpeg' : `image/${detectedExt}`;
+      try {
+        await putS3Object(`uploads/${filename}`, buf, contentType);
+        res.status(201).json({ url: `/api/files/${filename}` });
+      } catch {
+        res.status(502).json({ error: 'ذخیره تصویر در object storage انجام نشد.' });
+      }
+      return;
+    }
     const dest = safeResolveInside(UPLOADS_DIR, filename);
     if (!dest) {
       res.status(400).json({ error: 'مسیر فایل نامعتبر است.' });
@@ -1045,6 +1237,16 @@ async function startServer() {
     }
     activity.liked = next;
     post.likes = Math.max(0, post.likes + (next ? 1 : -1));
+    if (next && post.authorId !== req.authUser!.id) {
+      await createNotification(db, {
+        userId: post.authorId,
+        type: 'like',
+        text: 'پست شما را پسندید.',
+        actor: req.authUser!,
+        targetPostId: post.id,
+        excerpt: post.content.slice(0, 100),
+      });
+    }
     await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
@@ -1075,6 +1277,16 @@ async function startServer() {
     const next = !activity.hearted;
     activity.hearted = next;
     post.hearts = Math.max(0, (post.hearts ?? Math.floor(post.likes * 0.6)) + (next ? 1 : -1));
+    if (next && post.authorId !== req.authUser!.id) {
+      await createNotification(db, {
+        userId: post.authorId,
+        type: 'like',
+        text: 'پست شما را دوست داشت.',
+        actor: req.authUser!,
+        targetPostId: post.id,
+        excerpt: post.content.slice(0, 100),
+      });
+    }
     await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
@@ -1206,6 +1418,16 @@ async function startServer() {
     };
     db.comments.push(comment);
     post.commentsCount += 1;
+    if (post.authorId !== user.id) {
+      await createNotification(db, {
+        userId: post.authorId,
+        type: 'comment',
+        text: 'دیدگاهی درباره پست شما ثبت کرد.',
+        actor: user,
+        targetPostId: post.id,
+        excerpt: content.slice(0, 100),
+      });
+    }
     await saveDb(db);
     broadcastEvent('posts');
     res.status(201).json(comment);
@@ -1279,6 +1501,14 @@ async function startServer() {
     const target = db.users.find((u) => u.id === req.params.id);
     if (!target) return void res.status(404).json({ error: 'کاربر یافت نشد.' });
     const willFollow = followUser(db, req.authUser!.id, target.id);
+    if (willFollow) {
+      await createNotification(db, {
+        userId: target.id,
+        type: 'follow',
+        text: 'شما را دنبال کرد.',
+        actor: req.authUser!,
+      });
+    }
     await saveDb(db);
     broadcastEvent('users');
     res.json({ isFollowing: willFollow });
@@ -1440,6 +1670,16 @@ async function startServer() {
     conv.messages.push(msg);
     conv.lastTime = 'هم‌اکنون';
     conv.unreadCount = 0;
+    for (const recipientId of conv.userIds.filter((id) => id !== req.authUser!.id)) {
+      await createNotification(db, {
+        userId: recipientId,
+        type: 'mention',
+        text: 'پیام جدیدی برای شما ارسال کرد.',
+        actor: req.authUser!,
+        url: '/messages',
+        excerpt: text.slice(0, 100),
+      });
+    }
     await saveDb(db);
     broadcastEvent('messages');
     res.status(201).json({ ...msg, isMine: true });
@@ -1674,6 +1914,16 @@ async function startServer() {
 
     const dbUser = db.users.find((u) => u.id === user.id);
     if (dbUser) dbUser.contestsEntered += 1;
+    for (const admin of db.users.filter((candidate) => candidate.role === 'super_admin')) {
+      await createNotification(db, {
+        userId: admin.id,
+        type: 'contest',
+        text: 'پاسخ تازه‌ای در مسابقه ثبت شد.',
+        actor: user,
+        url: '/admin/contests',
+        excerpt: contest.title,
+      });
+    }
 
     await saveDb(db);
     broadcastEvent('contests');
@@ -2173,6 +2423,7 @@ async function startServer() {
       authSessions: '[REDACTED]',
       totpByUser: '[REDACTED]',
       authChallenges: '[REDACTED]',
+      pushSubscriptions: '[REDACTED]',
     };
     await saveDb(db);
     res.setHeader('Content-Type', 'application/json');
