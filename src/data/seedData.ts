@@ -635,7 +635,6 @@ export const INITIAL_PRIVACY_SETTINGS: UserPrivacySettings = {
   showOnlineStatus: true,
   browserNotifications: true,
   directMentionAlerts: true,
-  weeklyDigest: false,
 };
 
 export const INITIAL_SESSIONS: ActiveSession[] = [
@@ -655,31 +654,4 @@ export const INITIAL_SESSIONS: ActiveSession[] = [
     lastActive: 'دیروز',
     isCurrent: false,
   },
-];
-
-export const WEEKLY_ENGAGEMENT_CHART = [
-  { day: 'شنبه', value: 42 },
-  { day: 'یکشنبه', value: 55 },
-  { day: 'دوشنبه', value: 48 },
-  { day: 'سه‌شنبه', value: 63 },
-  { day: 'چهارشنبه', value: 58 },
-  { day: 'پنجشنبه', value: 72 },
-  { day: 'جمعه', value: 84 },
-];
-
-export const HOURLY_CONTEST_CHART = [
-  { hour: '۱۴', correct: 42, wrong: 28 },
-  { hour: '۱۵', correct: 58, wrong: 34 },
-  { hour: '۱۶', correct: 51, wrong: 41 },
-  { hour: '۱۷', correct: 66, wrong: 38 },
-  { hour: '۱۸', correct: 74, wrong: 45 },
-  { hour: '۱۹', correct: 82, wrong: 52 },
-];
-
-export const REGIONAL_GATHERING_STATS = [
-  { label: 'تهران', users: 1240, percent: 42 },
-  { label: 'رشت', users: 680, percent: 23 },
-  { label: 'اصفهان', users: 420, percent: 14 },
-  { label: 'مشهد', users: 310, percent: 11 },
-  { label: 'سایر شهرها', users: 290, percent: 10 },
 ];

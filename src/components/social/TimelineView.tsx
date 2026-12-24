@@ -26,6 +26,7 @@ export const TimelineView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const { state, navigate, createPost, toggleFollowUser, globalSearch, setGlobalSearch } = store;
   const [composerText, setComposerText] = useState('');
   const [sortBy, setSortBy] = useState<'latest' | 'popular' | 'discussed'>('latest');
+  const [feedFilter, setFeedFilter] = useState<'all' | 'following' | 'groups'>('all');
 
   // Show contest banner ONLY when a contest is actively running right now
   const activeContest =
@@ -33,15 +34,45 @@ export const TimelineView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
 
   const trimmedQuery = globalSearch.trim();
 
+  const audienceFilteredPosts = useMemo(
+    () => state.posts.filter((post) => {
+      if (feedFilter === 'following') {
+        return state.users.find((user) => user.id === post.authorId)?.isFollowing === true;
+      }
+      if (feedFilter === 'groups') {
+        return post.audience === 'group' && state.groups.find((group) => group.id === post.groupId)?.isMember === true;
+      }
+      return true;
+    }),
+    [state.posts, state.users, state.groups, feedFilter]
+  );
+
   const feedPosts = useMemo(
     () =>
-      filterAndSortPosts(state.posts, {
+      filterAndSortPosts(audienceFilteredPosts, {
         sortBy,
         category: 'all',
         query: trimmedQuery,
       }),
-    [state.posts, sortBy, trimmedQuery]
+    [audienceFilteredPosts, sortBy, trimmedQuery]
   );
+
+  const normalizedQuery = trimmedQuery.toLowerCase();
+  const matchingUsers = normalizedQuery
+    ? state.users.filter((user) =>
+        [user.name, user.handle, user.city].some((value) => value.toLowerCase().includes(normalizedQuery))
+      ).slice(0, 3)
+    : [];
+  const matchingGroups = normalizedQuery
+    ? state.groups.filter((group) =>
+        [group.name, group.description, group.city].some((value) => value.toLowerCase().includes(normalizedQuery))
+      ).slice(0, 3)
+    : [];
+  const matchingContests = normalizedQuery
+    ? state.contests.filter((contest) =>
+        [contest.title, contest.questionText].some((value) => value.toLowerCase().includes(normalizedQuery))
+      ).slice(0, 3)
+    : [];
 
   const suggestedUsers = state.users.filter((u) => u.id !== state.currentUser.id).slice(0, 4);
   const recentActivities = state.notifications.slice(0, 4);
@@ -204,6 +235,20 @@ export const TimelineView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
             <ChevronDown className="w-3.5 h-3.5 text-[#43504A] absolute left-2.5 pointer-events-none" />
           </label>
 
+          <label className="relative inline-flex items-center">
+            <span className="sr-only">فیلتر مخاطبان فید</span>
+            <select
+              value={feedFilter}
+              onChange={(event) => setFeedFilter(event.target.value as typeof feedFilter)}
+              className="calm-control appearance-none bg-white pl-8 pr-3 h-8 text-[12px] font-bold text-[#111815] cursor-pointer"
+            >
+              <option value="all">همه پست‌ها</option>
+              <option value="following">دنبال‌شده‌ها</option>
+              <option value="groups">گروه‌های من</option>
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#43504A] absolute left-2.5 pointer-events-none" />
+          </label>
+
           <span className="text-[12px] text-[#64736C] tabular-nums">
             {formatPersianNumber(feedPosts.length)} پست
           </span>
@@ -227,6 +272,50 @@ export const TimelineView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
               <span>پاک کردن</span>
             </button>
           </div>
+        )}
+
+        {trimmedQuery && matchingUsers.length + matchingGroups.length + matchingContests.length > 0 && (
+          <section className="calm-card p-3.5 space-y-3" aria-label="نتایج جستجوی سراسری">
+            <div className="text-[12.5px] font-bold text-[#111815]">نتایج در کاربران، گروه‌ها و مسابقات</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {matchingUsers.map((user) => (
+                <button
+                  key={`user-${user.id}`}
+                  type="button"
+                  onClick={() => navigate('profile', { handle: user.handle })}
+                  className="flex items-center gap-2 p-2 rounded-lg border border-[#DEE5E0] bg-white text-right cursor-pointer"
+                >
+                  <FramedAvatar src={user.avatarUrl} initials={user.avatarInitials} tint={user.avatarTint} alt={user.name} size="sm" />
+                  <span className="min-w-0">
+                    <span className="block text-[12px] font-bold truncate">{user.name}</span>
+                    <span dir="ltr" className="block text-[10.5px] text-[#64736C] truncate">{user.handle}</span>
+                  </span>
+                </button>
+              ))}
+              {matchingGroups.map((group) => (
+                <button
+                  key={`group-${group.id}`}
+                  type="button"
+                  onClick={() => navigate('group-detail', { groupId: group.id })}
+                  className="p-2 rounded-lg border border-[#DEE5E0] bg-white text-right cursor-pointer"
+                >
+                  <span className="block text-[12px] font-bold truncate">{group.name}</span>
+                  <span className="block text-[10.5px] text-[#64736C] truncate">{group.city} • گروه</span>
+                </button>
+              ))}
+              {matchingContests.map((contest) => (
+                <button
+                  key={`contest-${contest.id}`}
+                  type="button"
+                  onClick={() => navigate('contests')}
+                  className="p-2 rounded-lg border border-[#DEE5E0] bg-white text-right cursor-pointer"
+                >
+                  <span className="block text-[12px] font-bold truncate">{contest.title}</span>
+                  <span className="block text-[10.5px] text-[#64736C]">مسابقه • دوره {formatPersianNumber(contest.cycleNumber)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* Feed List */}

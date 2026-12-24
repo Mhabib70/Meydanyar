@@ -33,11 +33,13 @@ const getNameInitials = (name: string): string => {
 };
 
 export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
-  const { state, submitContestAnswer } = store;
+  const { state, submitContestAnswer, pushToast } = store;
 
   const activeContests = state.contests.filter((contest) => contest.status === 'active');
+  const scheduledContests = state.contests.filter((contest) => contest.status === 'scheduled');
+  const selectableContests = [...activeContests, ...scheduledContests];
   const [selectedContestId, setSelectedContestId] = useState('');
-  const activeContest = activeContests.find((contest) => contest.id === selectedContestId) ?? activeContests[0] ?? state.contests[0];
+  const activeContest = selectableContests.find((contest) => contest.id === selectedContestId) ?? selectableContests[0] ?? state.contests[0];
   const completedContests = state.contests.filter((contest) => contest.status === 'completed');
   const correctAnswers = state.contests.reduce(
     (total, contest) => total + contest.entries.filter((entry) => entry.userId === state.currentUser.id && entry.isCorrect === true).length,
@@ -48,6 +50,22 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const [selectedOption, setSelectedOption] = useState<string>('');
   const [descriptiveText, setDescriptiveText] = useState<string>('');
   const [localError, setLocalError] = useState<string>('');
+  const [drawVerification, setDrawVerification] = useState<Record<string, boolean | null>>({});
+
+  const verifyDraw = async (contestId: string) => {
+    try {
+      const response = await fetch(`/api/contests/${contestId}/draw-verification`);
+      const result = await response.json() as { available?: boolean; verified?: boolean };
+      if (!response.ok || !result.available) {
+        pushToast('اثبات قرعه‌کشی هنوز عمومی نشده است.', 'info');
+        return;
+      }
+      setDrawVerification((previous) => ({ ...previous, [contestId]: Boolean(result.verified) }));
+      pushToast(result.verified ? 'اثبات قرعه‌کشی معتبر است.' : 'اثبات قرعه‌کشی معتبر نیست.', result.verified ? 'success' : 'error');
+    } catch {
+      pushToast('بررسی اثبات قرعه‌کشی انجام نشد.', 'error');
+    }
+  };
 
   if (!activeContest) return null;
 
@@ -193,7 +211,7 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                 : 'bg-white text-[#43504A]'
             }`}
           >
-            مسابقه فعال (در حال اجرا)
+            مسابقات جاری و زمان‌بندی‌شده
           </button>
           <button
             role="tab"
@@ -211,7 +229,7 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
         </div>
 
         {tab === 'active' ? (
-          activeContests.length === 0 ? (
+          selectableContests.length === 0 ? (
             <section className="calm-card p-6 text-center space-y-3">
               <h2 className="text-[16px] font-extrabold text-[#111815]">هیچ مسابقه فعالی در حال اجرا نیست</h2>
               <p className="text-[12.5px] text-[#64736C]">می‌توانید نتایج دوره‌های گذشته و برندگان را ببینید.</p>
@@ -226,7 +244,11 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
                   <CalmBadge tone={activeContest.status === 'active' ? 'emerald' : 'neutral'}>
-                    {activeContest.status === 'active' ? 'در حال برگزاری • آنلاین' : 'پایان‌یافته'}
+                    {activeContest.status === 'active'
+                      ? 'در حال برگزاری • آنلاین'
+                      : activeContest.status === 'scheduled'
+                      ? 'زمان‌بندی‌شده'
+                      : 'پایان‌یافته'}
                   </CalmBadge>
                   <CalmBadge tone="neutral">
                     دوره {toPersianDigits(activeContest.cycleNumber)} ویژه شب همبستگی
@@ -333,7 +355,7 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
             <form onSubmit={handleSubmit} className="calm-card p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-[15.5px] font-extrabold text-[#111815]">سوال مسابقه این هفته</h2>
-                {activeContests.length > 0 && (
+                {selectableContests.length > 0 && (
                   <select
                     value={activeContest.id}
                     onChange={(event) => {
@@ -345,7 +367,7 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                     aria-label="انتخاب مسابقه"
                     className="calm-input h-9 px-3 text-[12px] font-semibold"
                   >
-                    {activeContests.map((contest) => (
+                    {selectableContests.map((contest) => (
                       <option key={contest.id} value={contest.id}>
                         دوره {toPersianDigits(contest.cycleNumber)} • {contest.title}
                       </option>
@@ -482,9 +504,22 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                   )}
 
                   <div>
-                    <h4 className="text-[13px] font-bold text-[#111815] mb-2.5">
-                      برندگان تاییدشده قرعه‌کشی
-                    </h4>
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <h4 className="text-[13px] font-bold text-[#111815]">
+                        برندگان تاییدشده قرعه‌کشی
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => void verifyDraw(cc.id)}
+                        className="text-[11px] font-semibold text-[#006B47] hover:underline cursor-pointer"
+                      >
+                        {drawVerification[cc.id] === true
+                          ? 'اثبات معتبر ✓'
+                          : drawVerification[cc.id] === false
+                          ? 'بازبینی اثبات'
+                          : 'راستی‌آزمایی قرعه‌کشی'}
+                      </button>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {cc.winners.map((w) => (
                         <div

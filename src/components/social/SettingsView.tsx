@@ -1,8 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Ban,
   Bell,
   Download,
+  KeyRound,
   Lock,
   LogOut,
   Monitor,
@@ -14,6 +15,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
+import { apiRequest } from '../../utils/apiClient';
 import { formatPersianNumber } from '../../utils/hamnavaLogic';
 import { CalmBadge, CalmButton, CalmSwitch, FramedAvatar } from '../ui/CalmKit';
 import { PWAInstallButton } from '../ui/PWAWidgets';
@@ -32,6 +34,7 @@ export const SettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
     logout,
     navigate,
     pushToast,
+    refreshFromServer,
   } = store;
 
   const [section, setSection] = useState<'profile' | 'privacy' | 'notifications' | 'security'>('profile');
@@ -42,6 +45,20 @@ export const SettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const [bio, setBio] = useState(state.currentUser.bio);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [totpSecret, setTotpSecret] = useState('');
+  const [totpOtpauthUrl, setTotpOtpauthUrl] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [securityBusy, setSecurityBusy] = useState(false);
+
+  useEffect(() => {
+    if (!state.isAuthenticated) return;
+    apiRequest<{ enabled: boolean }>('/api/auth/totp/status')
+      .then((result) => setTotpEnabled(result.enabled))
+      .catch(() => setTotpEnabled(false));
+  }, [state.isAuthenticated]);
 
   const blockedUsers = state.users.filter((u) => state.blockedUserIds.includes(u.id));
   const mutedUsers = state.users.filter((u) => state.mutedUserIds.includes(u.id));
@@ -88,6 +105,93 @@ export const SettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
     a.click();
     URL.revokeObjectURL(url);
     pushToast('فایل آرشیو اطلاعات حساب دریافت شد.', 'success');
+  };
+
+  const handleSecurityError = (error: unknown) => {
+    pushToast((error as Error).message || 'عملیات امنیتی انجام نشد.', 'error');
+  };
+
+  const handleTotpSetup = async () => {
+    setSecurityBusy(true);
+    try {
+      const result = await apiRequest<{ secret: string; otpauthUrl: string }>('/api/auth/totp/setup', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setTotpSecret(result.secret);
+      setTotpOtpauthUrl(result.otpauthUrl);
+      setTotpCode('');
+      pushToast('کلید اعتبارسنج ساخته شد؛ آن را در برنامه احراز هویت وارد کنید.', 'info');
+    } catch (error) {
+      handleSecurityError(error);
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handleTotpEnable = async () => {
+    setSecurityBusy(true);
+    try {
+      await apiRequest('/api/auth/totp/enable', {
+        method: 'POST',
+        body: JSON.stringify({ code: totpCode }),
+      });
+      setTotpEnabled(true);
+      setTotpSecret('');
+      setTotpOtpauthUrl('');
+      setTotpCode('');
+      pushToast('احراز هویت دوم مرحله‌ای فعال شد.');
+    } catch (error) {
+      handleSecurityError(error);
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handleTotpDisable = async () => {
+    setSecurityBusy(true);
+    try {
+      await apiRequest('/api/auth/totp/disable', {
+        method: 'POST',
+        body: JSON.stringify({ code: totpCode }),
+      });
+      setTotpEnabled(false);
+      setTotpCode('');
+      pushToast('احراز هویت دوم مرحله‌ای غیرفعال شد.', 'info');
+    } catch (error) {
+      handleSecurityError(error);
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handlePasswordChange = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSecurityBusy(true);
+    try {
+      await apiRequest('/api/auth/password', {
+        method: 'PATCH',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      await refreshFromServer();
+      pushToast('رمز عبور تغییر کرد و نشست‌های دیگر بسته شدند.');
+    } catch (error) {
+      handleSecurityError(error);
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const copyTotpSecret = async () => {
+    if (!totpSecret) return;
+    try {
+      await navigator.clipboard.writeText(totpSecret);
+      pushToast('کلید اعتبارسنج کپی شد.', 'info');
+    } catch {
+      pushToast('کپی خودکار ممکن نبود؛ کلید را دستی انتخاب کنید.', 'info');
+    }
   };
 
   return (
@@ -351,6 +455,112 @@ export const SettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
               ))}
             </div>
           )}
+        </section>
+
+        <section className="calm-card p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[15px] font-bold text-[#111815] flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#006B47]" />
+                احراز هویت دوم مرحله‌ای (TOTP)
+              </h2>
+              <p className="text-[12px] text-[#64736C] mt-1 leading-relaxed">
+                کد شش‌رقمی برنامه اعتبارسنج را پس از رمز عبور وارد کنید. کلید خصوصی هرگز در پروفایل یا پاسخ سرور عمومی نمایش داده نمی‌شود.
+              </p>
+            </div>
+            <CalmBadge tone={totpEnabled ? 'emerald' : 'neutral'}>{totpEnabled ? 'فعال' : 'غیرفعال'}</CalmBadge>
+          </div>
+
+          {!totpEnabled && !totpSecret && (
+            <CalmButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={!state.isAuthenticated || securityBusy}
+              onClick={handleTotpSetup}
+            >
+              ساخت کلید اعتبارسنج
+            </CalmButton>
+          )}
+
+          {totpSecret && (
+            <div className="p-3 rounded-xl border border-[#A8D5BE] bg-[#F2FAF5] space-y-2">
+              <div className="text-[12px] font-semibold">کلید را در برنامه اعتبارسنج وارد کنید:</div>
+              <code dir="ltr" className="block break-all text-[12px] text-left select-all">{totpSecret}</code>
+              <div className="flex flex-wrap gap-2">
+                <CalmButton type="button" variant="soft" size="sm" onClick={copyTotpSecret}>
+                  کپی کلید
+                </CalmButton>
+                <CalmButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    if (totpOtpauthUrl) void navigator.clipboard?.writeText(totpOtpauthUrl);
+                  }}
+                >
+                  کپی لینک فعال‌سازی
+                </CalmButton>
+              </div>
+              <label className="block text-[12px] font-semibold text-[#43504A]">کد شش‌رقمی نمایش‌داده‌شده</label>
+              <input
+                type="text"
+                dir="ltr"
+                inputMode="numeric"
+                value={totpCode}
+                onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="calm-input w-full h-10 px-3 text-left tabular-nums"
+                placeholder="123456"
+              />
+              <CalmButton type="button" variant="primary" size="sm" disabled={securityBusy || totpCode.length !== 6} onClick={handleTotpEnable}>
+                فعال‌سازی
+              </CalmButton>
+            </div>
+          )}
+
+          {totpEnabled && (
+            <div className="space-y-2">
+              <label className="block text-[12px] font-semibold text-[#43504A]">کد اعتبارسنج برای غیرفعال‌سازی</label>
+              <input
+                type="text"
+                dir="ltr"
+                inputMode="numeric"
+                value={totpCode}
+                onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="calm-input w-full h-10 px-3 text-left tabular-nums"
+                placeholder="123456"
+              />
+              <CalmButton type="button" variant="danger" size="sm" disabled={securityBusy || totpCode.length !== 6} onClick={handleTotpDisable}>
+                غیرفعال‌سازی TOTP
+              </CalmButton>
+            </div>
+          )}
+        </section>
+
+        <section className="calm-card p-5 space-y-3">
+          <h2 className="text-[15px] font-bold text-[#111815]">تغییر رمز عبور</h2>
+          <p className="text-[12px] text-[#64736C]">پس از تغییر رمز، نشست‌های دیگر این حساب بسته می‌شوند.</p>
+          <form onSubmit={handlePasswordChange} className="space-y-3">
+            <input
+              type="password"
+              dir="ltr"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+              placeholder="رمز عبور فعلی"
+              className="calm-input w-full h-10 px-3 text-left"
+            />
+            <input
+              type="password"
+              dir="ltr"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              placeholder="رمز عبور جدید (حداقل ۸ نویسه)"
+              className="calm-input w-full h-10 px-3 text-left"
+            />
+            <CalmButton type="submit" variant="secondary" size="sm" disabled={!state.isAuthenticated || securityBusy || newPassword.length < 8}>
+              تغییر رمز و بستن نشست‌های دیگر
+            </CalmButton>
+          </form>
         </section>
 
         <section className="calm-card p-5 flex items-center justify-between gap-3 flex-wrap">

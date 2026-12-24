@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateTotpCode } from './security.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tsxPath = path.join(root, 'node_modules/tsx/dist/cli.mjs');
@@ -199,6 +200,73 @@ test('authentication and per-user isolation integration', async () => {
     }
     assert.deepEqual(rateLimited.map((result) => result.status), [401, 401, 401, 401, 429]);
     assert(rateLimited[4].headers.get('retry-after'));
+
+    const totpSetup = await api(port, '/api/auth/totp/setup', { method: 'POST', token: tokenA, body: {} });
+    assert.equal(totpSetup.status, 200);
+    const totpSecret = totpSetup.data.secret as string;
+    const totpEnabled = await api(port, '/api/auth/totp/enable', {
+      method: 'POST',
+      token: tokenA,
+      body: { code: generateTotpCode(totpSecret) },
+    });
+    assert.equal(totpEnabled.status, 200);
+
+    const challengedLogin = await api(port, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: '@testusera', password: 'password-a-123' },
+    });
+    assert.equal(challengedLogin.status, 200);
+    assert.equal(challengedLogin.data.requiresTotp, true);
+    assert.equal(challengedLogin.data.token, undefined);
+    const challengeToken = challengedLogin.data.challengeToken as string;
+
+    const rejectedTotp = await api(port, '/api/auth/login/totp', {
+      method: 'POST',
+      body: { challengeToken, code: '000000' },
+    });
+    assert.equal(rejectedTotp.status, 401);
+    const acceptedTotp = await api(port, '/api/auth/login/totp', {
+      method: 'POST',
+      body: { challengeToken, code: generateTotpCode(totpSecret) },
+    });
+    assert.equal(acceptedTotp.status, 200);
+    const totpToken = acceptedTotp.data.token as string;
+
+    const passwordChanged = await api(port, '/api/auth/password', {
+      method: 'PATCH',
+      token: totpToken,
+      body: { currentPassword: 'password-a-123', newPassword: 'password-a-456' },
+    });
+    assert.equal(passwordChanged.status, 200);
+    const oldPasswordLogin = await api(port, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: '@testusera', password: 'password-a-123' },
+    });
+    assert.equal(oldPasswordLogin.status, 401);
+    const newPasswordLogin = await api(port, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: '@testusera', password: 'password-a-456' },
+    });
+    assert.equal(newPasswordLogin.data.requiresTotp, true);
+    const newPasswordTotp = await api(port, '/api/auth/login/totp', {
+      method: 'POST',
+      body: { challengeToken: newPasswordLogin.data.challengeToken, code: generateTotpCode(totpSecret) },
+    });
+    assert.equal(newPasswordTotp.status, 200);
+    const newTotpToken = newPasswordTotp.data.token as string;
+
+    const totpDisabled = await api(port, '/api/auth/totp/disable', {
+      method: 'POST',
+      token: newTotpToken,
+      body: { code: generateTotpCode(totpSecret) },
+    });
+    assert.equal(totpDisabled.status, 200);
+    const finalLogin = await api(port, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: '@testusera', password: 'password-a-456' },
+    });
+    assert.equal(finalLogin.status, 200);
+    assert.equal(finalLogin.data.requiresTotp, undefined);
   } finally {
     child.kill('SIGTERM');
     await rm(dataDir, { recursive: true, force: true });

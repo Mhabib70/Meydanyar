@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Prisma } from '@prisma/client';
 import {
   INITIAL_AUDIT_LOGS,
   INITIAL_COMMENTS,
@@ -53,6 +54,18 @@ export interface StoredSession {
   device: string;
 }
 
+export interface StoredTotp {
+  secret: string;
+  enabled: boolean;
+}
+
+export interface AuthChallenge {
+  tokenHash: string;
+  userId: string;
+  expiresAt: number;
+  attempts: number;
+}
+
 export interface PostActivity {
   liked?: boolean;
   disliked?: boolean;
@@ -88,6 +101,8 @@ export interface ServerDatabase {
   followingByUser: Record<string, string[]>;
   credentials: Record<string, StoredCredential>;
   authSessions: StoredSession[];
+  totpByUser: Record<string, StoredTotp>;
+  authChallenges: AuthChallenge[];
 }
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -141,6 +156,8 @@ export function createSeedDatabase(): ServerDatabase {
     },
     credentials: {},
     authSessions: [],
+    totpByUser: {},
+    authChallenges: [],
   };
 }
 
@@ -192,38 +209,95 @@ export function migrateDatabase(parsed: Partial<ServerDatabase>, seed: ServerDat
     followingByUser: parsed.followingByUser ?? seed.followingByUser,
     credentials: parsed.credentials ?? {},
     authSessions: parsed.authSessions ?? [],
+    totpByUser: parsed.totpByUser ?? {},
+    authChallenges: parsed.authChallenges ?? [],
   };
 }
 
-export function getDb(): ServerDatabase {
-  ensureDirs();
-  if (cachedDb) return cachedDb;
-  if (fs.existsSync(DB_FILE)) {
-    try {
-      const raw = fs.readFileSync(DB_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<ServerDatabase>;
-      const seed = createSeedDatabase();
-      cachedDb = migrateDatabase(parsed, seed);
-      return cachedDb;
-    } catch {
-      // Fallback to fresh seed if JSON file was corrupted
+export function refreshContestSchedule(db: ServerDatabase): boolean {
+  const now = Date.now();
+  let changed = false;
+  for (const contest of db.contests) {
+    if (contest.status === 'scheduled' && contest.startsAt && now >= contest.startsAt) {
+      contest.status = 'active';
+      contest.endsAt = contest.endsAt && contest.endsAt > contest.startsAt
+        ? contest.endsAt
+        : contest.startsAt + Math.max(1, contest.remainingSeconds) * 1000;
+      contest.scheduleLabel = 'فعال • در حال برگزاری';
+      changed = true;
+    }
+    if (contest.status === 'active' && contest.endsAt && now >= contest.endsAt && contest.remainingSeconds !== 0) {
+      contest.remainingSeconds = 0;
+      contest.scheduleLabel = 'مهلت پایان‌یافته • در انتظار قرعه‌کشی';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function toJsonData(db: ServerDatabase): Prisma.InputJsonObject {
+  return JSON.parse(JSON.stringify(db)) as Prisma.InputJsonObject;
+}
+
+async function loadPrismaDb(): Promise<ServerDatabase | null> {
+  if (!process.env.DATABASE_URL) return null;
+  const { prisma } = await import('./prisma.ts');
+  const row = await prisma.appState.findUnique({ where: { id: 1 } });
+  if (!row) return null;
+  return migrateDatabase(row.data as unknown as Partial<ServerDatabase>, createSeedDatabase());
+}
+
+async function withSchedule(db: ServerDatabase): Promise<ServerDatabase> {
+  if (refreshContestSchedule(db)) await saveDb(db);
+  return db;
+}
+
+export async function getDb(): Promise<ServerDatabase> {
+  if (cachedDb) return withSchedule(cachedDb);
+  const prismaDb = await loadPrismaDb();
+  if (prismaDb) {
+    cachedDb = prismaDb;
+    return withSchedule(cachedDb);
+  }
+  if (!process.env.DATABASE_URL) {
+    ensureDirs();
+    if (fs.existsSync(DB_FILE)) {
+      try {
+        const raw = fs.readFileSync(DB_FILE, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<ServerDatabase>;
+        const seed = createSeedDatabase();
+        cachedDb = migrateDatabase(parsed, seed);
+        return withSchedule(cachedDb);
+      } catch {
+        // Fallback to fresh seed if JSON file was corrupted
+      }
     }
   }
   cachedDb = createSeedDatabase();
-  saveDb(cachedDb);
-  return cachedDb;
+  await saveDb(cachedDb);
+  return withSchedule(cachedDb);
 }
 
-export function saveDb(db: ServerDatabase): void {
-  ensureDirs();
+export async function saveDb(db: ServerDatabase): Promise<void> {
   cachedDb = db;
+  if (process.env.DATABASE_URL) {
+    const { prisma } = await import('./prisma.ts');
+    const data = toJsonData(db);
+    await prisma.appState.upsert({
+      where: { id: 1 },
+      update: { data },
+      create: { id: 1, data },
+    });
+    return;
+  }
+  ensureDirs();
   const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
   fs.renameSync(tmpFile, DB_FILE);
 }
 
-export function resetDb(): ServerDatabase {
+export async function resetDb(): Promise<ServerDatabase> {
   const fresh = createSeedDatabase();
-  saveDb(fresh);
+  await saveDb(fresh);
   return fresh;
 }

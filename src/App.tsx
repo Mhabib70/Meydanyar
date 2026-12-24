@@ -110,8 +110,9 @@ export default function App() {
 
   return (
     <>
+      <a href="#main-content" className="skip-link">پرش به محتوای اصلی</a>
       <OfflineIndicator />
-      {renderScreen()}
+      <div id="main-content" tabIndex={-1}>{renderScreen()}</div>
       <LightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </>

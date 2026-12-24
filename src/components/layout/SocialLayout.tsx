@@ -295,6 +295,7 @@ export const SocialLayout: React.FC<SocialLayoutProps> = ({ store, children }) =
                   value={globalSearch}
                   onChange={(e) => setGlobalSearch(e.target.value)}
                   placeholder="جستجوی موضوعات و هشتگ‌ها..."
+                  aria-label="جستجوی موضوعات و هشتگ‌ها"
                   className="calm-input w-full h-9 pr-9 pl-3 text-[13px]"
                 />
               </div>

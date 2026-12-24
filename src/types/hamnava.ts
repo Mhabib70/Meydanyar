@@ -249,8 +249,16 @@ export interface ContestItem {
   oneEntryPerUser: boolean;
   status: 'active' | 'scheduled' | 'completed';
   remainingSeconds: number;
+  startsAt?: number;
   endsAt?: number;
   drawSeed?: string;
+  drawSeedHash?: string;
+  drawProof?: {
+    algorithm: 'sha256-seed-entry-v1';
+    seedHash: string;
+    entries: { id: string; commitment: string }[];
+    winnerEntryIds: string[];
+  };
   scheduleLabel: string;
   prizeCount: number;
   prizeAmountLabel: string;
@@ -260,6 +268,7 @@ export interface ContestItem {
   wrongCount: number;
   winners: {
     id: string;
+    entryId?: string;
     name: string;
     city: string;
     prize: string;
@@ -353,7 +362,6 @@ export interface UserPrivacySettings {
   showOnlineStatus: boolean;
   browserNotifications: boolean;
   directMentionAlerts: boolean;
-  weeklyDigest: boolean;
 }
 
 export interface ActiveSession {

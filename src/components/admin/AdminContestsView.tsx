@@ -8,7 +8,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { ASSETS, HOURLY_CONTEST_CHART } from '../../data/seedData';
+import { ASSETS } from '../../data/seedData';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
 import type { ContestItem } from '../../types/hamnava';
 import {
@@ -18,6 +18,18 @@ import {
 } from '../../utils/hamnavaLogic';
 import { AdminLayout } from '../layout/AdminLayout';
 import { CalmBadge, CalmButton, CalmSwitch } from '../ui/CalmKit';
+
+const toDateTimeInput = (timestamp?: number): string => {
+  if (!timestamp) return '';
+  const date = new Date(timestamp);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
+const fromDateTimeInput = (value: string): string | undefined => {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+};
 
 export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const {
@@ -48,6 +60,8 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
   const [opt3, setOpt3] = useState('گزینه سوم');
   const [opt4, setOpt4] = useState('گزینه چهارم');
   const [correctIdx, setCorrectIdx] = useState(0);
+  const [startsAt, setStartsAt] = useState('');
+  const [endsAt, setEndsAt] = useState('');
 
   if (!activeContest) return null;
 
@@ -56,6 +70,13 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
     1,
     activeContest.options.reduce((s, o) => s + o.count, 0)
   );
+  const pendingResponses = activeContest.entries.filter((entry) => entry.isCorrect === null).length;
+  const responseBars = [
+    { label: 'پاسخ درست', value: activeContest.correctCount, color: 'bg-[#006B47]' },
+    { label: 'پاسخ نادرست', value: activeContest.wrongCount, color: 'bg-[#A86A75]' },
+    { label: 'در انتظار داوری', value: pendingResponses, color: 'bg-[#8A5A10]' },
+  ];
+  const maxResponse = Math.max(1, ...responseBars.map((bar) => bar.value));
 
   const detailsContest = detailsContestId
     ? state.contests.find((contest) => contest.id === detailsContestId)
@@ -79,6 +100,8 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
     setOpt3('گزینه سوم');
     setOpt4('گزینه چهارم');
     setCorrectIdx(0);
+    setStartsAt('');
+    setEndsAt('');
     setCreateOpen(true);
   };
 
@@ -94,6 +117,8 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
     setOpt3(contest.options[2]?.text ?? 'گزینه سوم');
     setOpt4(contest.options[3]?.text ?? 'گزینه چهارم');
     setCorrectIdx(Math.max(0, contest.options.findIndex((option) => option.id === contest.correctOptionId)));
+    setStartsAt(toDateTimeInput(contest.startsAt));
+    setEndsAt(toDateTimeInput(contest.endsAt));
     setCreateOpen(true);
   };
 
@@ -112,6 +137,8 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
       options: qType === 'mcq' ? [opt1, opt2, opt3, opt4] : [],
       correctIndex: correctIdx,
       imageUrl: ASSETS.rashtSquare,
+      startsAt: fromDateTimeInput(startsAt),
+      endsAt: fromDateTimeInput(endsAt),
     };
     if (editingContestId) updateContest(editingContestId, payload);
     else createContest(payload);
@@ -183,40 +210,27 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
           <div className="flex items-start justify-between gap-2 mb-5">
             <div>
               <h2 className="text-[15.5px] font-extrabold text-[#111815]">
-                روند مشارکت ساعتی (آنلاین)
+                وضعیت پاسخ‌های این دوره
               </h2>
               <p className="text-[12px] text-[#64736C]">
-                مقایسه پاسخ‌های درست (سبز) و نادرست (زرشکی) در ۶ ساعت اخیر
+                شمارش زنده پاسخ‌های درست، نادرست و در انتظار داوری
               </p>
             </div>
-            <CalmBadge tone="emerald">به‌روزرسانی زنده</CalmBadge>
+            <CalmBadge tone="emerald">داده زنده سرور</CalmBadge>
           </div>
           <div className="flex-1 flex items-end justify-between gap-3 h-48 pt-3 pb-2 border-b border-[#EDF2EE]">
-            {HOURLY_CONTEST_CHART.map((bar) => {
-              const total = bar.correct + bar.wrong;
-              const heightPct = Math.min(100, Math.round((total / 330) * 100));
-              const correctH = Math.round((bar.correct / total) * 100);
-              return (
-                <div key={bar.hour} className="flex-1 flex flex-col items-center justify-end h-full gap-2">
+            {responseBars.map((bar) => (
+              <div key={bar.label} className="flex-1 flex flex-col items-center justify-end h-full gap-2">
+                <div className="text-[11px] font-bold tabular-nums text-[#005437]">{formatPersianNumber(bar.value)}</div>
+                <div className="w-full max-w-[36px] bg-[#EEF3F0] rounded-t-md flex items-end h-full overflow-hidden">
                   <div
-                    style={{ height: `${heightPct}%` }}
-                    className="w-full max-w-[36px] rounded-t-md overflow-hidden flex flex-col justify-end"
-                  >
-                    <div
-                      style={{ height: `${100 - correctH}%` }}
-                      className="w-full bg-[#A86A75]"
-                    />
-                    <div
-                      style={{ height: `${correctH}%` }}
-                      className="w-full bg-[#006B47]"
-                    />
-                  </div>
-                  <span className="text-[11px] font-semibold text-[#64736C] tabular-nums">
-                    {bar.hour}
-                  </span>
+                    style={{ height: `${Math.max(4, (bar.value / maxResponse) * 100)}%` }}
+                    className={`w-full rounded-t-md ${bar.color}`}
+                  />
                 </div>
-              );
-            })}
+                <span className="text-[11px] font-semibold text-[#64736C] text-center">{bar.label}</span>
+              </div>
+            ))}
           </div>
           <div className="mt-3 flex items-center gap-5 text-[12px] font-semibold">
             <span className="inline-flex items-center gap-1.5 text-[#005437]">
@@ -603,6 +617,26 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
                 className="calm-input h-10 px-3 text-[12.5px]"
                 aria-label="مبلغ جایزه"
               />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="text-[11.5px] font-semibold text-[#43504A]">
+                شروع (خالی = بلافاصله)
+                <input
+                  type="datetime-local"
+                  value={startsAt}
+                  onChange={(event) => setStartsAt(event.target.value)}
+                  className="calm-input w-full h-10 px-3 mt-1 text-[12px]"
+                />
+              </label>
+              <label className="text-[11.5px] font-semibold text-[#43504A]">
+                پایان
+                <input
+                  type="datetime-local"
+                  value={endsAt}
+                  onChange={(event) => setEndsAt(event.target.value)}
+                  className="calm-input w-full h-10 px-3 mt-1 text-[12px]"
+                />
+              </label>
             </div>
             {qType === 'mcq' && (
               <div className="space-y-2">

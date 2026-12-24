@@ -179,9 +179,11 @@ export const GroupDetailView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
       targetId = opened?.id ?? null;
     }
     if (!targetId) return;
-    sendMessage(targetId, messageText.trim(), chatImageUrl ?? undefined);
-    setMessageText('');
-    setChatImageUrl(null);
+    const result = await sendMessage(targetId, messageText.trim(), chatImageUrl ?? undefined);
+    if (result.ok) {
+      setMessageText('');
+      setChatImageUrl(null);
+    }
   };
 
   const handlePublishGroupPost = async (e: React.FormEvent) => {

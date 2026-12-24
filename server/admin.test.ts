@@ -250,6 +250,47 @@ test('admin panel actions integration', async () => {
     const publicBootstrap = await api(port, '/api/bootstrap', { token: tokenA });
     const publicContest = publicBootstrap.data.contests.find((contest: any) => contest.id === contestId);
     assert.equal(publicContest.winners.length, 1);
+    assert.equal(publicContest.drawProof.algorithm, 'sha256-seed-entry-v1');
+    const drawVerification = await api(port, `/api/contests/${contestId}/draw-verification`);
+    assert.equal(drawVerification.status, 200);
+    assert.equal(drawVerification.data.available, true);
+    assert.equal(drawVerification.data.verified, true);
+
+    const scheduledContest = await api(port, '/api/admin/contests', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        title: 'مسابقه زمان‌بندی‌شده آزمون',
+        questionText: 'این مسابقه بعداً آغاز می‌شود.',
+        questionType: 'descriptive',
+        prizeCount: 1,
+        prizeAmountLabel: 'جایزه',
+        options: [],
+        correctIndex: 0,
+        startsAt: new Date(Date.now() + 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    });
+    assert.equal(scheduledContest.status, 201);
+    assert.equal(scheduledContest.data.status, 'scheduled');
+    const scheduledId = scheduledContest.data.id as string;
+    const activateScheduled = await api(port, `/api/admin/contests/${scheduledId}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: {
+        title: 'مسابقه زمان‌بندی‌شده آزمون',
+        questionText: 'این مسابقه بعداً آغاز می‌شود.',
+        questionType: 'descriptive',
+        prizeCount: 1,
+        prizeAmountLabel: 'جایزه',
+        options: [],
+        correctIndex: 0,
+        startsAt: new Date(Date.now() - 1_000).toISOString(),
+        endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    });
+    assert.equal(activateScheduled.status, 200);
+    assert.equal(activateScheduled.data.status, 'active');
 
     const spamPost = await api(port, '/api/posts', {
       method: 'POST',

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import 'express-async-errors';
 import type { NextFunction, Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { INITIAL_PRIVACY_SETTINGS } from './src/data/seedData.ts';
@@ -30,6 +31,7 @@ import {
   createSessionToken,
   detectImageExtensionFromMagic,
   drawWinnersCrypto,
+  generateTotpSecret,
   hashPassword,
   hashToken,
   isSafeImageUrl,
@@ -41,7 +43,10 @@ import {
   sanitizeContestForClient,
   sanitizeTextInput,
   timingSafeStringEqual,
+  totpOAuthUrl,
+  verifyContestDraw,
   verifyPassword,
+  verifyTotpCode,
 } from './server/security.ts';
 
 function readCliArg(name: string): string | undefined {
@@ -52,11 +57,15 @@ function readCliArg(name: string): string | undefined {
 }
 
 const PORT = Number(readCliArg('--port') || process.env.PORT) || 3000;
-const HOST = readCliArg('--host') || '0.0.0.0';
+const HOST = readCliArg('--host') || '127.0.0.1';
+if (['0.0.0.0', '::', '*'].includes(HOST)) {
+  throw new Error('For sandbox safety, bind the server to a loopback address such as 127.0.0.1.');
+}
 const isProduction = process.env.NODE_ENV === 'production';
 const registerRateLimit = createRateLimit({ keyPrefix: 'auth-register', windowMs: 15 * 60 * 1000, max: 5 });
 const loginRateLimit = createRateLimit({ keyPrefix: 'auth-login', windowMs: 15 * 60 * 1000, max: 10 });
 const adminLoginRateLimit = createRateLimit({ keyPrefix: 'admin-login', windowMs: 15 * 60 * 1000, max: 5 });
+const totpLoginRateLimit = createRateLimit({ keyPrefix: 'auth-totp-login', windowMs: 15 * 60 * 1000, max: 10 });
 
 // Extend Express Request safely
 interface AuthRequest extends Request {
@@ -143,19 +152,41 @@ function isAdminSetupRequired(_db: ServerDatabase): boolean {
   return !isAdminPasscodeConfigured();
 }
 
+function optionalTimestamp(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? undefined : parsed;
+  }
+  return undefined;
+}
+
 function pruneExpiredSessions(db: ServerDatabase): void {
   const now = Date.now();
   db.authSessions = db.authSessions.filter((s) => s.expiresAt > now);
 }
 
-function resolveSession(req: AuthRequest, _res: Response, next: NextFunction): void {
+function issueSession(db: ServerDatabase, userId: string, isAdmin: boolean, device: string): string {
+  const token = createSessionToken();
+  db.authSessions.push({
+    tokenHash: hashToken(token),
+    userId,
+    isAdmin,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7,
+    device,
+  });
+  return token;
+}
+
+async function resolveSession(req: AuthRequest, _res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization;
   req.session = null;
   req.authUser = null;
   if (header && header.startsWith('Bearer ')) {
     const token = header.slice(7).trim();
     if (token) {
-      const db = getDb();
+      const db = await getDb();
       pruneExpiredSessions(db);
       const tokenHash = hashToken(token);
       const found = db.authSessions.find((s) => s.tokenHash === tokenHash);
@@ -417,14 +448,14 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '8mb' }));
-  app.use((_req, res, next) => {
+  app.use(async (_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     next();
   });
   app.use(resolveSession);
-  app.use((req: AuthRequest, res, next) => {
-    const db = getDb();
+  app.use(async (req: AuthRequest, res, next) => {
+    const db = await getDb();
     const path = req.originalUrl;
     if (
       db.systemSettings.maintenanceMode &&
@@ -438,12 +469,12 @@ async function startServer() {
     next();
   });
 
-  const bootDb = getDb();
+  const bootDb = await getDb();
   ensureAdminUser(bootDb);
-  saveDb(bootDb);
+  await saveDb(bootDb);
 
   // --- Safe Uploaded Image Serving ---
-  app.get('/uploads/:filename', (req, res) => {
+  app.get('/uploads/:filename', async (req, res) => {
     const resolved = safeResolveInside(UPLOADS_DIR, req.params.filename);
     if (!resolved || !fs.existsSync(resolved)) {
       res.status(404).send('Not found');
@@ -455,7 +486,7 @@ async function startServer() {
   });
 
   // --- Real-Time SSE Stream ---
-  app.get('/api/events', (req, res) => {
+  app.get('/api/events', async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -477,14 +508,14 @@ async function startServer() {
   });
 
   // --- Bootstrap / Initial Sync ---
-  app.get('/api/bootstrap', (req: AuthRequest, res) => {
-    const db = getDb();
+  app.get('/api/bootstrap', async (req: AuthRequest, res) => {
+    const db = await getDb();
     res.json(serializeBootstrap(db, req));
   });
 
   // --- Authentication Routes (Phone-first + Handle support, scrypt + Bearer Token) ---
-  app.post('/api/auth/register', registerRateLimit, (req, res) => {
-    const db = getDb();
+  app.post('/api/auth/register', registerRateLimit, async (req, res) => {
+    const db = await getDb();
     if (!db.systemSettings.openRegistration) {
       res.status(403).json({ error: 'ثبت‌نام کاربران جدید موقتاً غیرفعال است.' });
       return;
@@ -568,7 +599,7 @@ async function startServer() {
     });
 
     addAudit(db, name, `ثبت‌نام کاربر جدید با شناسه ${handle}`, 'success');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('users');
 
     res.status(201).json({
@@ -578,8 +609,8 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/login', loginRateLimit, (req, res) => {
-    const db = getDb();
+  app.post('/api/auth/login', loginRateLimit, async (req, res) => {
+    const db = await getDb();
     const rawInput = sanitizeTextInput(req.body?.identifier || req.body?.phone, 60);
     const normalizedPhone = normalizePhone(rawInput);
     const rawIdentifier = rawInput.replace(/^@/, '').toLowerCase();
@@ -612,33 +643,153 @@ async function startServer() {
       return;
     }
 
-    const token = createSessionToken();
-    db.authSessions.push({
-      tokenHash: hashToken(token),
-      userId: user.id,
-      isAdmin: false,
-      createdAt: Date.now(),
-      expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7,
-      device: sanitizeTextInput(req.headers['user-agent'], 80) || 'مرورگر وب',
-    });
-    saveDb(db);
+    if (db.totpByUser[user.id]?.enabled) {
+      const challengeToken = createSessionToken();
+      db.authChallenges = db.authChallenges.filter((challenge) => challenge.expiresAt > Date.now());
+      db.authChallenges.push({
+        tokenHash: hashToken(challengeToken),
+        userId: user.id,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        attempts: 0,
+      });
+      await saveDb(db);
+      res.json({ requiresTotp: true, challengeToken });
+      return;
+    }
+
+    const token = issueSession(
+      db,
+      user.id,
+      false,
+      sanitizeTextInput(req.headers['user-agent'], 80) || 'مرورگر وب'
+    );
+    await saveDb(db);
 
     res.json({ token, user, isAdmin: false });
   });
 
-  app.post('/api/auth/logout', (req: AuthRequest, res) => {
+  app.post('/api/auth/login/totp', totpLoginRateLimit, async (req, res) => {
+    const db = await getDb();
+    const challengeToken = sanitizeTextInput(req.body?.challengeToken, 200);
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const challenge = db.authChallenges.find((item) => item.tokenHash === hashToken(challengeToken));
+    if (!challenge || challenge.expiresAt <= Date.now()) {
+      res.status(401).json({ error: 'درخواست ورود منقضی شده است؛ دوباره وارد شوید.' });
+      return;
+    }
+    const user = db.users.find((item) => item.id === challenge.userId);
+    const totp = db.totpByUser[challenge.userId];
+    if (!user || user.status === 'suspended' || !totp?.enabled) {
+      res.status(401).json({ error: 'درخواست ورود معتبر نیست.' });
+      return;
+    }
+    if (challenge.attempts >= 5 || !verifyTotpCode(totp.secret, code)) {
+      challenge.attempts += 1;
+      await saveDb(db);
+      res.status(401).json({ error: 'کد احراز هویت دوم معتبر نیست.' });
+      return;
+    }
+    db.authChallenges = db.authChallenges.filter((item) => item.tokenHash !== challenge.tokenHash);
+    const token = issueSession(
+      db,
+      user.id,
+      false,
+      sanitizeTextInput(req.headers['user-agent'], 80) || 'مرورگر وب'
+    );
+    addAudit(db, user.name, 'ورود با احراز هویت دوم مرحله‌ای', 'success');
+    await saveDb(db);
+    res.json({ token, user, isAdmin: false });
+  });
+
+  app.post('/api/auth/logout', async (req: AuthRequest, res) => {
     const header = req.headers.authorization;
     if (header && header.startsWith('Bearer ')) {
       const tokenHash = hashToken(header.slice(7).trim());
-      const db = getDb();
+      const db = await getDb();
       db.authSessions = db.authSessions.filter((s) => s.tokenHash !== tokenHash);
-      saveDb(db);
+      await saveDb(db);
     }
     res.json({ ok: true });
   });
 
-  app.get('/api/auth/me', (req: AuthRequest, res) => {
-    const db = getDb();
+  app.get('/api/auth/totp/status', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
+    const totp = db.totpByUser[req.authUser!.id];
+    res.json({ enabled: Boolean(totp?.enabled), hasPendingSetup: Boolean(totp && !totp.enabled) });
+  });
+
+  app.post('/api/auth/totp/setup', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
+    const userId = req.authUser!.id;
+    if (db.totpByUser[userId]?.enabled) {
+      res.status(409).json({ error: 'احراز هویت دوم مرحله‌ای قبلاً فعال است.' });
+      return;
+    }
+    const user = req.authUser!;
+    const secret = generateTotpSecret();
+    db.totpByUser[userId] = { secret, enabled: false };
+    await saveDb(db);
+    res.json({ secret, otpauthUrl: totpOAuthUrl(secret, user.handle.replace(/^@/, '')) });
+  });
+
+  app.post('/api/auth/totp/enable', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
+    const userId = req.authUser!.id;
+    const totp = db.totpByUser[userId];
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    if (!totp || totp.enabled || !verifyTotpCode(totp.secret, code)) {
+      res.status(400).json({ error: 'کد اعتبارسنج را بررسی کنید.' });
+      return;
+    }
+    db.totpByUser[userId] = { ...totp, enabled: true };
+    addAudit(db, req.authUser!.name, 'فعال‌سازی احراز هویت دوم مرحله‌ای', 'success');
+    await saveDb(db);
+    res.json({ ok: true, enabled: true });
+  });
+
+  app.post('/api/auth/totp/disable', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
+    const userId = req.authUser!.id;
+    const totp = db.totpByUser[userId];
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    if (!totp?.enabled || !verifyTotpCode(totp.secret, code)) {
+      res.status(400).json({ error: 'کد اعتبارسنج برای غیرفعال‌سازی معتبر نیست.' });
+      return;
+    }
+    delete db.totpByUser[userId];
+    addAudit(db, req.authUser!.name, 'غیرفعال‌سازی احراز هویت دوم مرحله‌ای', 'warning');
+    await saveDb(db);
+    res.json({ ok: true, enabled: false });
+  });
+
+  app.patch('/api/auth/password', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
+    const userId = req.authUser!.id;
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      res.status(400).json({ error: 'رمز عبور جدید باید بین ۸ تا ۱۲۸ نویسه باشد.' });
+      return;
+    }
+    const credentials = Object.entries(db.credentials).filter(([, credential]) => credential.userId === userId);
+    const currentCredential = credentials.find(([, credential]) => verifyPassword(currentPassword, credential.passwordHash));
+    if (!currentCredential) {
+      res.status(401).json({ error: 'رمز عبور فعلی نادرست است.' });
+      return;
+    }
+    const passwordHash = hashPassword(newPassword);
+    for (const [key, credential] of credentials) {
+      db.credentials[key] = { ...credential, passwordHash };
+    }
+    db.authSessions = db.authSessions.filter((session) => session.userId !== userId || session.tokenHash === req.session?.tokenHash);
+    db.authChallenges = db.authChallenges.filter((challenge) => challenge.userId !== userId);
+    addAudit(db, req.authUser!.name, 'تغییر رمز عبور و خروج از نشست‌های دیگر', 'success');
+    await saveDb(db);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', async (req: AuthRequest, res) => {
+    const db = await getDb();
     res.json({
       isAuthenticated: Boolean(req.authUser),
       isAdmin: Boolean(req.session?.isAdmin && req.authUser?.role === 'super_admin'),
@@ -648,8 +799,8 @@ async function startServer() {
   });
 
   // --- Admin Status & Login ---
-  app.get('/api/admin/status', (req: AuthRequest, res) => {
-    const db = getDb();
+  app.get('/api/admin/status', async (req: AuthRequest, res) => {
+    const db = await getDb();
     res.json({
       setupRequired: isAdminSetupRequired(db),
       envConfigured: isAdminPasscodeConfigured(),
@@ -657,8 +808,8 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/login', adminLoginRateLimit, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/login', adminLoginRateLimit, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password) {
       res.status(400).json({ error: 'رمز عبور مدیر را وارد کنید.' });
@@ -689,12 +840,12 @@ async function startServer() {
       device: sanitizeTextInput(req.headers['user-agent'], 80) || 'پنل مدیریت',
     });
     addAudit(db, adminUser.name, 'ورود موفق به مرکز فرماندهی مدیریت', 'info');
-    saveDb(db);
+    await saveDb(db);
     res.json({ token, user: adminUser, isAdmin: true });
   });
 
   // --- Real File Upload Endpoint (Images ONLY — Video strictly forbidden!) ---
-  app.post('/api/upload', requireAuth, (req: AuthRequest, res) => {
+  app.post('/api/upload', requireAuth, async (req: AuthRequest, res) => {
     const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
     const filenameHint = typeof req.body?.filename === 'string' ? req.body.filename : '';
     if (isVideoContent(dataUrl) || isVideoContent(filenameHint)) {
@@ -727,8 +878,8 @@ async function startServer() {
   });
 
   // --- Social Post CRUD & Interactions ---
-  app.post('/api/posts', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const user = req.authUser!;
     if (rejectIfMuted(db, user.id, res)) return;
     const content = sanitizeTextInput(req.body?.content, 500);
@@ -829,13 +980,13 @@ async function startServer() {
     db.posts.unshift(newPost);
     const dbUser = db.users.find((u) => u.id === user.id);
     if (dbUser) dbUser.postsCount += 1;
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.status(201).json(newPost);
   });
 
-  app.patch('/api/posts/:id', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.patch('/api/posts/:id', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) {
       res.status(404).json({ error: 'پست یافت نشد.' });
@@ -855,13 +1006,13 @@ async function startServer() {
     const tags = extractHashtags(content);
     if (tags.length > 0) post.hashtags = tags;
     post.editedAt = 'ویرایش‌شده';
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
   });
 
-  app.delete('/api/posts/:id', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.delete('/api/posts/:id', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) {
       res.status(404).json({ error: 'پست یافت نشد.' });
@@ -877,13 +1028,13 @@ async function startServer() {
     if (author) author.postsCount = Math.max(0, author.postsCount - 1);
     for (const userActivity of Object.values(db.postActivityByUser)) delete userActivity[post.id];
     addAudit(db, req.authUser!.name, `حذف پست «${post.content.slice(0, 32)}...»`, 'warning');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json({ ok: true });
   });
 
-  app.post('/api/posts/:id/like', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts/:id/like', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
     const activity = getPostActivity(db, req.authUser!.id, post.id);
@@ -894,13 +1045,13 @@ async function startServer() {
     }
     activity.liked = next;
     post.likes = Math.max(0, post.likes + (next ? 1 : -1));
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
   });
 
-  app.post('/api/posts/:id/dislike', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts/:id/dislike', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
     const activity = getPostActivity(db, req.authUser!.id, post.id);
@@ -911,52 +1062,52 @@ async function startServer() {
     }
     activity.disliked = next;
     post.dislikes = Math.max(0, (post.dislikes ?? 0) + (next ? 1 : -1));
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
   });
 
-  app.post('/api/posts/:id/heart', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts/:id/heart', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
     const activity = getPostActivity(db, req.authUser!.id, post.id);
     const next = !activity.hearted;
     activity.hearted = next;
     post.hearts = Math.max(0, (post.hearts ?? Math.floor(post.likes * 0.6)) + (next ? 1 : -1));
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
   });
 
-  app.post('/api/posts/:id/bookmark', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts/:id/bookmark', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
     const activity = getPostActivity(db, req.authUser!.id, post.id);
     const next = !activity.bookmarked;
     activity.bookmarked = next;
     post.bookmarks = Math.max(0, post.bookmarks + (next ? 1 : -1));
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
   });
 
-  app.post('/api/posts/:id/repost', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts/:id/repost', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
     const activity = getPostActivity(db, req.authUser!.id, post.id);
     const next = !activity.reposted;
     activity.reposted = next;
     post.reposts = Math.max(0, post.reposts + (next ? 1 : -1));
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
   });
 
-  app.post('/api/posts/:id/vote', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts/:id/vote', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post || !post.poll) return void res.status(404).json({ error: 'نظرسنجی یافت نشد.' });
     const activity = getPostActivity(db, req.authUser!.id, post.id);
@@ -965,14 +1116,14 @@ async function startServer() {
     if (!option) return void res.status(400).json({ error: 'گزینه نامعتبر است.' });
     option.votes += 1;
     activity.votedOptionId = option.id;
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
   });
 
   // --- REAL Report to Moderator (Creates actual ModerationCase!) ---
-  app.post('/api/posts/:id/report', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts/:id/report', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
     const reason = sanitizeTextInput(req.body?.reason, 180) || 'گزارش محتوای نامناسب توسط کاربر';
@@ -1018,14 +1169,14 @@ async function startServer() {
     }
 
     addAudit(db, req.authUser!.name, `ثبت گزارش نظارتی برای پست ${post.authorHandle}`, 'warning');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('cases');
     res.status(201).json({ ok: true });
   });
 
   // --- Comments ---
-  app.post('/api/posts/:id/comments', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/posts/:id/comments', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
     const content = sanitizeTextInput(req.body?.content, 400);
@@ -1055,13 +1206,13 @@ async function startServer() {
     };
     db.comments.push(comment);
     post.commentsCount += 1;
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.status(201).json(comment);
   });
 
-  app.delete('/api/comments/:id', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.delete('/api/comments/:id', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const comment = db.comments.find((c) => c.id === req.params.id);
     if (!comment) return void res.status(404).json({ error: 'دیدگاه یافت نشد.' });
     if (comment.authorId !== req.authUser!.id && !req.session?.isAdmin) {
@@ -1071,13 +1222,13 @@ async function startServer() {
     db.comments = db.comments.filter((c) => c.id !== comment.id && c.parentId !== comment.id);
     const post = db.posts.find((p) => p.id === comment.postId);
     if (post) post.commentsCount = Math.max(0, post.commentsCount - 1);
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json({ ok: true });
   });
 
-  app.post('/api/comments/:id/like', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/comments/:id/like', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const cm = db.comments.find((c) => c.id === req.params.id);
     if (!cm) return void res.status(404).json({ error: 'دیدگاه یافت نشد.' });
     const userId = req.authUser!.id;
@@ -1086,13 +1237,13 @@ async function startServer() {
     if (next) likes.push(cm.id);
     else db.commentLikesByUser[userId] = likes.filter((id) => id !== cm.id);
     cm.likes = Math.max(0, cm.likes + (next ? 1 : -1));
-    saveDb(db);
+    await saveDb(db);
     res.json(cm);
   });
 
   // --- Drafts ---
-  app.post('/api/drafts', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/drafts', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const userId = req.authUser!.id;
     const content = sanitizeTextInput(req.body?.content, 500);
     if (!content) return void res.status(400).json({ error: 'متن پیش‌نویس خالی است.' });
@@ -1110,31 +1261,31 @@ async function startServer() {
     };
     const list = db.draftsByUser[userId] ?? [];
     db.draftsByUser[userId] = [draft, ...list].slice(0, 20);
-    saveDb(db);
+    await saveDb(db);
     res.status(201).json(draft);
   });
 
-  app.delete('/api/drafts/:id', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.delete('/api/drafts/:id', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const userId = req.authUser!.id;
     db.draftsByUser[userId] = (db.draftsByUser[userId] ?? []).filter((d) => d.id !== req.params.id);
-    saveDb(db);
+    await saveDb(db);
     res.json({ ok: true });
   });
 
   // --- Follow / Block / Mute ---
-  app.post('/api/users/:id/follow', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/users/:id/follow', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const target = db.users.find((u) => u.id === req.params.id);
     if (!target) return void res.status(404).json({ error: 'کاربر یافت نشد.' });
     const willFollow = followUser(db, req.authUser!.id, target.id);
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('users');
     res.json({ isFollowing: willFollow });
   });
 
-  app.post('/api/users/:id/block', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/users/:id/block', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const myId = req.authUser!.id;
     if (req.params.id === myId) return void res.status(400).json({ error: 'امکان مسدود کردن خودتان وجود ندارد.' });
     const set = new Set(db.blockedByUser[myId] ?? []);
@@ -1142,25 +1293,25 @@ async function startServer() {
     if (willBlock) set.add(req.params.id);
     else set.delete(req.params.id);
     db.blockedByUser[myId] = Array.from(set);
-    saveDb(db);
+    await saveDb(db);
     res.json({ blocked: willBlock, blockedUserIds: db.blockedByUser[myId] });
   });
 
-  app.post('/api/users/:id/mute', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/users/:id/mute', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const myId = req.authUser!.id;
     const set = new Set(db.mutedByUser[myId] ?? []);
     const willMute = !set.has(req.params.id);
     if (willMute) set.add(req.params.id);
     else set.delete(req.params.id);
     db.mutedByUser[myId] = Array.from(set);
-    saveDb(db);
+    await saveDb(db);
     res.json({ muted: willMute, mutedUserIds: db.mutedByUser[myId] });
   });
 
   // --- Profile & Settings ---
-  app.patch('/api/profile', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.patch('/api/profile', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) return void res.status(404).json({ error: 'کاربر یافت نشد.' });
     if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) {
@@ -1179,12 +1330,12 @@ async function startServer() {
       const safeAvatar = isSafeImageUrl(req.body.avatarUrl);
       if (safeAvatar) user.avatarUrl = safeAvatar;
     }
-    saveDb(db);
+    await saveDb(db);
     res.json(user);
   });
 
-  app.patch('/api/settings/privacy', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.patch('/api/settings/privacy', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const userId = req.authUser!.id;
     const key = req.body?.key;
     const allowed = [
@@ -1192,18 +1343,19 @@ async function startServer() {
       'showOnlineStatus',
       'browserNotifications',
       'directMentionAlerts',
-      'weeklyDigest',
     ];
     if (!allowed.includes(key)) return void res.status(400).json({ error: 'کلید تنظیمات نامعتبر است.' });
     const current = db.privacyByUser[userId] ?? structuredClone(INITIAL_PRIVACY_SETTINGS);
-    current[key as keyof typeof current] = !current[key as keyof typeof current];
+    current[key as keyof typeof current] = typeof req.body?.value === 'boolean'
+      ? req.body.value
+      : !current[key as keyof typeof current];
     db.privacyByUser[userId] = current;
-    saveDb(db);
+    await saveDb(db);
     res.json(current);
   });
 
-  app.post('/api/settings/logout-others', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/settings/logout-others', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const myHash = req.session!.tokenHash;
     db.authSessions = db.authSessions.filter(
       (s) => s.userId !== req.authUser!.id || s.tokenHash === myHash
@@ -1211,13 +1363,13 @@ async function startServer() {
     db.sessionsList = db.sessionsList.filter(
       (session) => session.userId !== req.authUser!.id || session.isCurrent
     );
-    saveDb(db);
+    await saveDb(db);
     res.json({ ok: true });
   });
 
   // --- Conversations & Messages ---
-  app.post('/api/conversations', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/conversations', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const currentUser = req.authUser!;
     const handle = sanitizeTextInput(req.body?.handle, 60);
     const targetUser = db.users.find((user) => user.handle === handle);
@@ -1252,12 +1404,12 @@ async function startServer() {
       messages: [],
     };
     db.conversations.unshift(conv);
-    saveDb(db);
+    await saveDb(db);
     res.status(201).json(conv);
   });
 
-  app.post('/api/conversations/:id/messages', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/conversations/:id/messages', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const conv = db.conversations.find(
       (conversation) =>
         conversation.id === req.params.id && conversation.userIds.includes(req.authUser!.id)
@@ -1288,46 +1440,46 @@ async function startServer() {
     conv.messages.push(msg);
     conv.lastTime = 'هم‌اکنون';
     conv.unreadCount = 0;
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('messages');
     res.status(201).json({ ...msg, isMine: true });
   });
 
-  app.post('/api/conversations/:id/read', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/conversations/:id/read', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const conv = db.conversations.find(
       (conversation) =>
         conversation.id === req.params.id && conversation.userIds.includes(req.authUser!.id)
     );
     if (!conv) return void res.status(404).json({ error: 'گفتگو یافت نشد.' });
     conv.unreadCount = 0;
-    saveDb(db);
+    await saveDb(db);
     res.json({ ok: true });
   });
 
   // --- Notifications / Friends / Groups ---
-  app.post('/api/notifications/read-all', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/notifications/read-all', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     db.notifications = db.notifications.map((notification) =>
       notification.userId === req.authUser!.id ? { ...notification, read: true } : notification
     );
-    saveDb(db);
+    await saveDb(db);
     res.json({ ok: true });
   });
 
-  app.post('/api/notifications/:id/read', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/notifications/:id/read', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const notification = db.notifications.find(
       (item) => item.id === req.params.id && item.userId === req.authUser!.id
     );
     if (!notification) return void res.status(404).json({ error: 'اعلان یافت نشد.' });
     notification.read = true;
-    saveDb(db);
+    await saveDb(db);
     res.json({ ok: true });
   });
 
-  app.post('/api/notifications/:id/action', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/notifications/:id/action', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const notification = db.notifications.find(
       (item) => item.id === req.params.id && item.userId === req.authUser!.id
     );
@@ -1339,14 +1491,14 @@ async function startServer() {
       }
       notification.read = true;
       notification.actionTaken = action;
-      saveDb(db);
+      await saveDb(db);
       broadcastEvent('users');
     }
     res.json({ ok: true });
   });
 
-  app.post('/api/friends/:id/respond', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/friends/:id/respond', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const request = db.friendRequests.find(
       (item) => item.id === req.params.id && item.toUserId === req.authUser!.id
     );
@@ -1354,13 +1506,13 @@ async function startServer() {
     const accepted = req.body?.accept === true;
     if (accepted) followUser(db, request.fromUserId, request.toUserId);
     db.friendRequests = db.friendRequests.filter((item) => item.id !== request.id);
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('users');
     res.json({ ok: true, accepted });
   });
 
-  app.post('/api/groups', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/groups', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const name = sanitizeTextInput(req.body?.name, 80);
     if (name.length < 3) return void res.status(400).json({ error: 'نام گروه حداقل ۳ نویسه باشد.' });
     const group: CommunityGroup = {
@@ -1378,13 +1530,13 @@ async function startServer() {
       status: 'pending' as const,
     };
     db.groups.unshift(group);
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('groups');
     res.status(201).json(group);
   });
 
-  app.post('/api/groups/:id/membership', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/groups/:id/membership', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const userId = req.authUser!.id;
     const grp = db.groups.find((group) => group.id === req.params.id);
     if (!grp) return void res.status(404).json({ error: 'گروه یافت نشد.' });
@@ -1398,13 +1550,13 @@ async function startServer() {
       groupConversation.userIds = [...grp.memberIds];
       groupConversation.memberCount = grp.membersCount;
     }
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('groups');
     res.json({ ...grp, isMember: joined });
   });
 
-  app.post('/api/groups/:id/open-chat', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/groups/:id/open-chat', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const userId = req.authUser!.id;
     const grp = db.groups.find((group) => group.id === req.params.id);
     if (!grp) return void res.status(404).json({ error: 'گروه یافت نشد.' });
@@ -1446,14 +1598,31 @@ async function startServer() {
       conv.userIds = [...grp.memberIds];
       conv.memberCount = grp.membersCount;
     }
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('messages');
     res.json(conv);
   });
 
+  app.get('/api/contests/:id/draw-verification', async (req, res) => {
+    const db = await getDb();
+    const contest = db.contests.find((item) => item.id === req.params.id);
+    if (!contest) return void res.status(404).json({ error: 'مسابقه یافت نشد.' });
+    if (contest.status !== 'completed' || !contest.autoPublishWinners) {
+      res.json({ available: false });
+      return;
+    }
+    res.json({
+      available: true,
+      verified: verifyContestDraw(contest),
+      drawSeed: contest.drawSeed,
+      drawSeedHash: contest.drawSeedHash,
+      drawProof: contest.drawProof,
+    });
+  });
+
   // --- Server-Authoritative Contest Submission (Zero Client Answer-Key Exposure!) ---
-  app.post('/api/contests/:id/submit', requireAuth, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/contests/:id/submit', requireAuth, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const user = req.authUser!;
     const contest = db.contests.find((c) => c.id === req.params.id);
     if (!contest) return void res.status(404).json({ error: 'مسابقه یافت نشد.' });
@@ -1506,7 +1675,7 @@ async function startServer() {
     const dbUser = db.users.find((u) => u.id === user.id);
     if (dbUser) dbUser.contestsEntered += 1;
 
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('contests');
 
     res.status(201).json({
@@ -1519,8 +1688,8 @@ async function startServer() {
   });
 
   // --- ADMIN RBAC ROUTES ---
-  app.post('/api/admin/users/:id/role', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/users/:id/role', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const role = req.body?.role as UserRole;
     const validRoles: UserRole[] = ['user', 'moderator', 'contest_admin'];
     if (!validRoles.includes(role)) return void res.status(400).json({ error: 'نقش نامعتبر است.' });
@@ -1532,13 +1701,13 @@ async function startServer() {
     }
     u.role = role;
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `تغییر نقش «${u.name}» به ${getRoleLabel(role)}`, 'info');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('users');
     res.json(u);
   });
 
-  app.post('/api/admin/users/:id/suspend', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/users/:id/suspend', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const u = db.users.find((x) => x.id === req.params.id);
     if (!u) return void res.status(404).json({ error: 'کاربر یافت نشد.' });
     if (u.role === 'super_admin' || u.id === req.authUser!.id) {
@@ -1553,13 +1722,13 @@ async function startServer() {
       `${u.status === 'suspended' ? 'محدودسازی' : 'رفع محدودیت'} حساب «${u.name}»`,
       'warning'
     );
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('users');
     res.json(u);
   });
 
-  app.post('/api/admin/users/:id/verify', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/users/:id/verify', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const u = db.users.find((x) => x.id === req.params.id);
     if (!u) return void res.status(404).json({ error: 'کاربر یافت نشد.' });
     if (u.role === 'super_admin' || u.id === req.authUser!.id) {
@@ -1574,13 +1743,13 @@ async function startServer() {
       `${u.verified ? 'اعطای تیک آبی به' : 'لغو تیک آبی از'} «${u.name}»`,
       'success'
     );
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('users');
     res.json(u);
   });
 
-  app.post('/api/admin/verifications/:id', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/verifications/:id', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const vr = db.verificationRequests.find((v) => v.id === req.params.id);
     if (!vr) return void res.status(404).json({ error: 'درخواست یافت نشد.' });
     const approved = req.body?.approved === true;
@@ -1591,36 +1760,36 @@ async function startServer() {
       if (user.status !== 'suspended') user.status = approved ? 'verified' : 'active';
     }
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `${approved ? 'تایید' : 'رد'} تیک آبی «${vr.name}»`, 'success');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('users');
     res.json(vr);
   });
 
-  app.post('/api/admin/posts/:id/pin', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/posts/:id/pin', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
     post.pinnedInExplore = !post.pinnedInExplore;
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `${post.pinnedInExplore ? 'سنجاق' : 'لغو سنجاق'} پست در کاوش`, 'info');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('posts');
     res.json(post);
   });
 
-  app.post('/api/admin/groups/:id/status', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/groups/:id/status', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const grp = db.groups.find((g) => g.id === req.params.id);
     if (!grp) return void res.status(404).json({ error: 'گروه یافت نشد.' });
     const status = req.body?.status === 'approved' ? 'approved' : 'rejected';
     grp.status = status;
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `${status === 'approved' ? 'تایید' : 'رد'} گروه «${grp.name}»`, status === 'approved' ? 'success' : 'warning');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('groups');
     res.json(grp);
   });
 
-  app.patch('/api/admin/groups/:id', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.patch('/api/admin/groups/:id', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const grp = db.groups.find((group) => group.id === req.params.id);
     if (!grp) return void res.status(404).json({ error: 'گروه یافت نشد.' });
     const name = sanitizeTextInput(req.body?.name, 80);
@@ -1631,13 +1800,13 @@ async function startServer() {
     grp.description = description || grp.description;
     grp.city = city || grp.city;
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `به‌روزرسانی تنظیمات گروه «${grp.name}»`, 'info');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('groups');
     res.json(grp);
   });
 
-  app.post('/api/admin/group-reports/:id', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/group-reports/:id', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const rep = db.groupReports.find((r) => r.id === req.params.id);
     if (!rep) return void res.status(404).json({ error: 'گزارش یافت نشد.' });
     const status = req.body?.status === 'muted' ? 'muted' : 'dismissed';
@@ -1652,13 +1821,13 @@ async function startServer() {
       }
     }
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `${status === 'muted' ? 'سکوت ۲۴ ساعته' : 'بستن'} گزارش گروه «${rep.groupName}»`, status === 'muted' ? 'warning' : 'info');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('groups');
     res.json(rep);
   });
 
-  app.post('/api/admin/events', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/events', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const title = sanitizeTextInput(req.body?.title, 100);
     if (!title) return void res.status(400).json({ error: 'عنوان رویداد لازم است.' });
     const ev = {
@@ -1673,13 +1842,13 @@ async function startServer() {
       attendeesCount: 1,
     };
     db.events.unshift(ev);
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('groups');
     res.status(201).json(ev);
   });
 
-  app.post('/api/admin/contests', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/contests', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const title = sanitizeTextInput(req.body?.title, 120);
     const questionText = sanitizeTextInput(req.body?.questionText, 300);
     if (!title || !questionText) return void res.status(400).json({ error: 'عنوان و متن سوال الزامی است.' });
@@ -1715,6 +1884,20 @@ async function startServer() {
       return;
     }
     const prizeAmountLabel = sanitizeTextInput(req.body?.prizeAmountLabel, 60) || '۲,۰۰۰,۰۰۰ تومان';
+    const now = Date.now();
+    const hasStartsAt = req.body?.startsAt !== undefined && req.body?.startsAt !== null && req.body?.startsAt !== '';
+    const hasEndsAt = req.body?.endsAt !== undefined && req.body?.endsAt !== null && req.body?.endsAt !== '';
+    const startsAt = optionalTimestamp(req.body?.startsAt) ?? now;
+    const endsAt = optionalTimestamp(req.body?.endsAt) ?? startsAt + 86400 * 1000;
+    if ((hasStartsAt && optionalTimestamp(req.body?.startsAt) === undefined) || (hasEndsAt && optionalTimestamp(req.body?.endsAt) === undefined)) {
+      res.status(400).json({ error: 'تاریخ شروع یا پایان مسابقه معتبر نیست.' });
+      return;
+    }
+    if (endsAt <= startsAt || endsAt <= now) {
+      res.status(400).json({ error: 'زمان پایان باید بعد از شروع و در آینده باشد.' });
+      return;
+    }
+    const isScheduled = startsAt > now;
     const maxCycle = Math.max(24, ...db.contests.map((c) => c.cycleNumber));
     const contest: ContestItem = {
       id: `c-${Date.now()}`,
@@ -1729,10 +1912,11 @@ async function startServer() {
       hideAnswerWhileActive: true,
       autoPublishWinners: true,
       oneEntryPerUser: true,
-      status: 'active',
-      remainingSeconds: 86400,
-      endsAt: Date.now() + 86400 * 1000,
-      scheduleLabel: 'فعال • مهلت ۲۴ ساعت',
+      status: isScheduled ? 'scheduled' : 'active',
+      remainingSeconds: Math.max(1, Math.floor((endsAt - (isScheduled ? startsAt : now)) / 1000)),
+      startsAt,
+      endsAt,
+      scheduleLabel: isScheduled ? 'زمان‌بندی‌شده' : 'فعال • در حال برگزاری',
       prizeCount,
       prizeAmountLabel,
       totalBudgetLabel: `${prizeCount} × ${prizeAmountLabel}`,
@@ -1744,13 +1928,13 @@ async function startServer() {
     };
     db.contests.unshift(contest);
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `ایجاد مسابقه جدید «${title}»`, 'success');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('contests');
     res.status(201).json(contest);
   });
 
-  app.patch('/api/admin/contests/:id', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.patch('/api/admin/contests/:id', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const contest = db.contests.find((item) => item.id === req.params.id);
     if (!contest) return void res.status(404).json({ error: 'مسابقه یافت نشد.' });
     const title = sanitizeTextInput(req.body?.title, 120);
@@ -1758,6 +1942,25 @@ async function startServer() {
     if (!title || !questionText) return void res.status(400).json({ error: 'عنوان و متن سوال الزامی است.' });
     contest.title = title;
     contest.questionText = questionText;
+    if (contest.status === 'scheduled') {
+      const hasStartsAt = req.body?.startsAt !== undefined && req.body?.startsAt !== null && req.body?.startsAt !== '';
+      const hasEndsAt = req.body?.endsAt !== undefined && req.body?.endsAt !== null && req.body?.endsAt !== '';
+      const startsAt = optionalTimestamp(req.body?.startsAt) ?? contest.startsAt ?? Date.now();
+      const endsAt = optionalTimestamp(req.body?.endsAt) ?? contest.endsAt ?? startsAt + 86400 * 1000;
+      if ((hasStartsAt && optionalTimestamp(req.body?.startsAt) === undefined) || (hasEndsAt && optionalTimestamp(req.body?.endsAt) === undefined)) {
+        res.status(400).json({ error: 'تاریخ شروع یا پایان مسابقه معتبر نیست.' });
+        return;
+      }
+      if (endsAt <= startsAt || endsAt <= Date.now()) {
+        res.status(400).json({ error: 'زمان پایان باید بعد از شروع و در آینده باشد.' });
+        return;
+      }
+      contest.startsAt = startsAt;
+      contest.endsAt = endsAt;
+      contest.remainingSeconds = Math.max(1, Math.floor((endsAt - startsAt) / 1000));
+      contest.scheduleLabel = startsAt > Date.now() ? 'زمان‌بندی‌شده' : 'فعال • در حال برگزاری';
+      if (startsAt <= Date.now()) contest.status = 'active';
+    }
     if (contest.status !== 'active' && contest.questionType === 'mcq') {
       const labels = ['الف', 'ب', 'ج', 'د'];
       const optsInput: unknown[] = Array.isArray(req.body?.options) ? req.body.options : [];
@@ -1787,13 +1990,13 @@ async function startServer() {
     contest.prizeAmountLabel = sanitizeTextInput(req.body?.prizeAmountLabel, 60) || contest.prizeAmountLabel;
     contest.totalBudgetLabel = `${prizeCount} × ${contest.prizeAmountLabel}`;
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `ویرایش مسابقه «${contest.title}»`, 'info');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('contests');
     res.json(contest);
   });
 
-  app.post('/api/admin/contests/:id/toggle', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/contests/:id/toggle', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const c = db.contests.find((x) => x.id === req.params.id);
     const key = req.body?.key;
     if (!c || !['hideAnswerWhileActive', 'autoPublishWinners', 'oneEntryPerUser'].includes(key)) {
@@ -1802,13 +2005,13 @@ async function startServer() {
     }
     const k = key as 'hideAnswerWhileActive' | 'autoPublishWinners' | 'oneEntryPerUser';
     c[k] = !c[k];
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('contests');
     res.json(c);
   });
 
-  app.post('/api/admin/contests/:id/draw', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/contests/:id/draw', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const c = db.contests.find((x) => x.id === req.params.id);
     if (!c) return void res.status(404).json({ error: 'مسابقه یافت نشد.' });
     if (c.status !== 'active') {
@@ -1819,7 +2022,7 @@ async function startServer() {
       res.status(400).json({ error: 'ابتدا همه پاسخ‌های تشریحی را داوری کنید.' });
       return;
     }
-    const { winners, drawSeed } = drawWinnersCrypto(c, c.prizeCount);
+    const { winners, drawSeed, drawSeedHash, drawProof } = drawWinnersCrypto(c, c.prizeCount);
     if (winners.length === 0) {
       res.status(400).json({ error: 'هیچ پاسخ صحیحی برای قرعه‌کشی ثبت نشده است.' });
       return;
@@ -1831,19 +2034,21 @@ async function startServer() {
     c.scheduleLabel = 'پایان‌یافته';
     c.winners = winners;
     c.drawSeed = drawSeed;
+    c.drawSeedHash = drawSeedHash;
+    c.drawProof = drawProof;
     addAudit(
       db,
       req.authUser?.name || 'مدیر سیستم',
       `اجرای قرعه‌کشی رمزنگاری‌شده دوره ${toPersianDigits(c.cycleNumber)} (کد تایید: ${drawSeed})`,
       'success'
     );
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('contests');
-    res.json({ winners, drawSeed, contest: c });
+    res.json({ winners, drawSeed, drawSeedHash, drawProof, contest: c });
   });
 
-  app.post('/api/admin/contests/:id/grade', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/contests/:id/grade', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const c = db.contests.find((x) => x.id === req.params.id);
     if (!c) return void res.status(404).json({ error: 'مسابقه یافت نشد.' });
     if (c.questionType !== 'descriptive') {
@@ -1860,14 +2065,14 @@ async function startServer() {
     if (isCorrect) c.correctCount += 1;
     else c.wrongCount += 1;
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `داوری پاسخ ${entry.id} در دوره ${toPersianDigits(c.cycleNumber)}`, 'info');
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('contests');
     res.json(c);
   });
 
   // --- REAL Case Verdict Enforcement (Actually deletes/mutes/suspends!) ---
-  app.post('/api/admin/cases/:id/verdict', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/cases/:id/verdict', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const cs = db.cases.find((x) => x.id === req.params.id);
     if (!cs) return void res.status(404).json({ error: 'پرونده یافت نشد.' });
     const verdict = req.body?.verdict as NonNullable<ModerationCase['verdict']>;
@@ -1920,63 +2125,65 @@ async function startServer() {
       `اجرای حکم «${getVerdictLabel(verdict)}» برای پرونده ${cs.caseCode}`,
       verdict === 'dismiss' ? 'info' : 'warning'
     );
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('cases');
     res.json(cs);
   });
 
-  app.post('/api/admin/cases/:id/reopen', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/cases/:id/reopen', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const cs = db.cases.find((x) => x.id === req.params.id);
     if (!cs) return void res.status(404).json({ error: 'پرونده یافت نشد.' });
     cs.status = 'pending';
     cs.verdict = undefined;
-    saveDb(db);
+    await saveDb(db);
     broadcastEvent('cases');
     res.json(cs);
   });
 
-  app.post('/api/admin/system/toggle', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/system/toggle', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     const key = req.body?.key;
     const allowed = ['openRegistration', 'autoSpamFilter', 'maintenanceMode'];
     if (!allowed.includes(key)) return void res.status(400).json({ error: 'کلید نامعتبر است.' });
     const k = key as 'openRegistration' | 'autoSpamFilter' | 'maintenanceMode';
     db.systemSettings[k] = !db.systemSettings[k];
     addAudit(db, req.authUser?.name || 'مدیر سیستم', `تغییر تنظیم سیستم ${k}`, 'info');
-    saveDb(db);
+    await saveDb(db);
     res.json(db.systemSettings);
   });
 
-  app.post('/api/admin/system/clear-cache', requireAdmin, (req: AuthRequest, res) => {
-    const db = getDb();
+  app.post('/api/admin/system/clear-cache', requireAdmin, async (req: AuthRequest, res) => {
+    const db = await getDb();
     db.systemSettings.cacheSizeMb = 0;
     db.systemSettings.lastCacheClearedAt = 'هم‌اکنون';
     addAudit(db, req.authUser?.name || 'مدیر سیستم', 'پاک‌سازی حافظه کش سرور', 'info');
-    saveDb(db);
+    await saveDb(db);
     clearDbCache();
     clearRateLimitBuckets();
     res.json(db.systemSettings);
   });
 
-  app.get('/api/admin/system/backup', requireAdmin, (_req, res) => {
-    const db = getDb();
+  app.get('/api/admin/system/backup', requireAdmin, async (_req, res) => {
+    const db = await getDb();
     db.systemSettings.lastBackupAt = 'هم‌اکنون';
     const safeSnapshot = {
       ...db,
       credentials: '[REDACTED]',
       authSessions: '[REDACTED]',
+      totpByUser: '[REDACTED]',
+      authChallenges: '[REDACTED]',
     };
-    saveDb(db);
+    await saveDb(db);
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename="meydanyar-backup-${Date.now()}.json"`);
     res.send(JSON.stringify(safeSnapshot, null, 2));
   });
 
-  app.post('/api/admin/system/reset', requireAdmin, (_req, res) => {
-    const fresh = resetDb();
+  app.post('/api/admin/system/reset', requireAdmin, async (_req, res) => {
+    const fresh = await resetDb();
     ensureAdminUser(fresh);
-    saveDb(fresh);
+    await saveDb(fresh);
     broadcastEvent('all');
     res.json({ ok: true });
   });
@@ -2066,7 +2273,7 @@ function injectQuery(url, queryToInject) {
 class ErrorOverlay extends HTMLElement {}
 export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle };
 `;
-      app.get('/@vite/client', (_req, res) => {
+      app.get('/@vite/client', async (_req, res) => {
         res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.send(viteClientStub);
@@ -2076,7 +2283,7 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', (req, res, next) => {
+    app.get('*', async (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
         next();
         return;
