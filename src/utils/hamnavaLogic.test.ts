@@ -157,8 +157,8 @@ test('routeToPath and pathToRoute handle routes, profiles, posts, and cases', ()
   assert.equal(routeToPath('post-detail', { postId: 'p-123' }), '/post/p-123');
   assert.deepEqual(pathToRoute('/post/p-123'), { route: 'post-detail', postId: 'p-123' });
 
-  assert.equal(routeToPath('admin-case-review', { caseId: 'case-4092' }), '/admin/cases/case-4092');
-  assert.deepEqual(pathToRoute('/admin/cases/case-4092'), { route: 'admin-case-review', caseId: 'case-4092' });
+  assert.equal(routeToPath('admin-case-review', { caseId: 'case-1' }), '/admin/cases/case-1');
+  assert.deepEqual(pathToRoute('/admin/cases/case-1'), { route: 'admin-case-review', caseId: 'case-1' });
 
   assert.equal(pathToRoute('/unknown-route').route, 'timeline');
 });

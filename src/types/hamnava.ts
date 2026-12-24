@@ -286,6 +286,7 @@ export interface ModerationCase {
   caseCode: string;
   title: string;
   postId: string;
+  commentId?: string;
   postTitle: string;
   postAuthor: string;
   postImageUrl: string;
@@ -309,6 +310,8 @@ export interface ModerationCase {
 
 export interface GroupReport {
   id: string;
+  groupId?: string;
+  senderUserId?: string;
   groupName: string;
   summary: string;
   senderHandle: string;
@@ -318,6 +321,7 @@ export interface GroupReport {
 
 export interface VerificationRequest {
   id: string;
+  userId: string;
   name: string;
   roleLabel: string;
   statsLabel: string;
@@ -335,7 +339,6 @@ export interface AuditLogItem {
 export interface SystemSettings {
   openRegistration: boolean;
   autoSpamFilter: boolean;
-  adminTwoFactor: boolean;
   maintenanceMode: boolean;
   lastBackupAt: string;
   cacheSizeMb: number;

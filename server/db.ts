@@ -73,6 +73,7 @@ export interface ServerDatabase {
   draftsByUser: Record<string, PostDraft[]>;
   blockedByUser: Record<string, string[]>;
   mutedByUser: Record<string, string[]>;
+  moderationByUser: Record<string, { mutedUntil?: number }>;
   followingByUser: Record<string, string[]>;
   credentials: Record<string, StoredCredential>;
   authSessions: StoredSession[];
@@ -121,6 +122,7 @@ export function createSeedDatabase(): ServerDatabase {
     draftsByUser: {},
     blockedByUser: {},
     mutedByUser: {},
+    moderationByUser: {},
     followingByUser: {
       [INITIAL_CURRENT_USER.id]: defaultFollowing,
     },
@@ -130,6 +132,10 @@ export function createSeedDatabase(): ServerDatabase {
 }
 
 let cachedDb: ServerDatabase | null = null;
+
+export function clearDbCache(): void {
+  cachedDb = null;
+}
 
 export function migrateDatabase(parsed: Partial<ServerDatabase>, seed: ServerDatabase): ServerDatabase {
   const legacyUserId = INITIAL_CURRENT_USER.id;
@@ -167,6 +173,7 @@ export function migrateDatabase(parsed: Partial<ServerDatabase>, seed: ServerDat
     draftsByUser: parsed.draftsByUser ?? {},
     blockedByUser: parsed.blockedByUser ?? {},
     mutedByUser: parsed.mutedByUser ?? {},
+    moderationByUser: parsed.moderationByUser ?? {},
     followingByUser: parsed.followingByUser ?? seed.followingByUser,
     credentials: parsed.credentials ?? {},
     authSessions: parsed.authSessions ?? [],

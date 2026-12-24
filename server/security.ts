@@ -137,8 +137,9 @@ export function sanitizeContestForClient(
 
   const hideKey =
     !opts.isAdmin &&
-    contest.status === 'active' &&
+    contest.status !== 'completed' &&
     contest.hideAnswerWhileActive;
+  const publishWinners = opts.isAdmin || contest.autoPublishWinners;
 
   const myEntry = opts.userId
     ? contest.entries.find((e) => e.userId === opts.userId)
@@ -148,6 +149,8 @@ export function sanitizeContestForClient(
     ...contest,
     remainingSeconds,
     correctOptionId: hideKey ? undefined : contest.correctOptionId,
+    winners: publishWinners ? contest.winners : [],
+    drawSeed: publishWinners ? contest.drawSeed : undefined,
     // Hide individual tracking codes & descriptive answers of other users from public clients
     entries: opts.isAdmin
       ? contest.entries

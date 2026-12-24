@@ -21,33 +21,35 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
   const activeContest = state.contests.find((c) => c.status === 'active') ?? state.contests[0];
   const pendingGroups = state.groups.filter((g) => g.status === 'pending');
   const openCases = state.cases.filter((c) => c.status === 'pending');
+  const openGroupReports = state.groupReports.filter((report) => report.status === 'open');
+  const totalMessages = state.groups.reduce((sum, group) => sum + group.messagesToday, 0);
 
   const kpis = [
     {
       label: 'کاربران فعال کل',
-      value: '۴۸,۳۲۰',
-      sub: '۱,۲۴۰+ عضو جدید امروز',
+      value: formatPersianNumber(state.users.length),
+      sub: 'کاربر در سامانه',
       icon: <Users className="w-4 h-4 text-[#006B47]" />,
       accent: 'text-[#006B47]',
     },
     {
       label: 'پست‌ها و تصاویر',
-      value: formatPersianNumber(12840 + state.posts.length - 4),
-      sub: '۱,۹۱۰ پست در ۲۴ ساعت اخیر',
+      value: formatPersianNumber(state.posts.length),
+      sub: 'پست در سامانه',
       icon: <FileImage className="w-4 h-4 text-[#006B47]" />,
       accent: 'text-[#43504A]',
     },
     {
       label: 'گروه‌ها و پیام‌ها',
-      value: '۸۶,۵۰۰',
-      sub: `${formatPersianNumber(342 + state.groups.length - 4)} گروه فعال تجمعات`,
+      value: formatPersianNumber(totalMessages),
+      sub: `${formatPersianNumber(state.groups.length)} گروه فعال تجمعات`,
       icon: <MessageSquare className="w-4 h-4 text-[#006B47]" />,
       accent: 'text-[#43504A]',
     },
     {
       label: 'مسابقات و قرعه‌کشی',
-      value: formatPersianNumber(activeContest?.participantsCount ?? 1482),
-      sub: `دوره ۲۴ آنلاین • ${formatPersianNumber(activeContest?.correctCount ?? 964)} درست`,
+      value: formatPersianNumber(activeContest?.participantsCount ?? 0),
+      sub: `دوره ${toPersianDigits(activeContest?.cycleNumber ?? 0)} • ${formatPersianNumber(activeContest?.correctCount ?? 0)} درست`,
       icon: <Trophy className="w-4 h-4 text-[#006B47]" />,
       accent: 'text-[#006B47]',
     },
@@ -156,7 +158,10 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
               <CalmButton
                 size="sm"
                 variant="secondary"
-                onClick={() => navigate('admin-case-review', { caseId: 'case-4092' })}
+                onClick={() => {
+                  const firstCase = openCases[0];
+                  if (firstCase) navigate('admin-case-review', { caseId: firstCase.id });
+                }}
               >
                 بررسی
               </CalmButton>
@@ -165,10 +170,10 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
             <div className="p-3.5 rounded-xl bg-[#F4F7F5] border border-[#E2EAE4] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[13px] font-bold text-[#111815] truncate">
-                  مدیریت مسابقه آنلاین دوره ۲۴
+                  مدیریت مسابقه آنلاین دوره {toPersianDigits(activeContest?.cycleNumber ?? 0)}
                 </div>
                 <div className="text-[11px] text-[#64736C] tabular-nums">
-                  {formatPersianNumber(activeContest?.participantsCount ?? 1482)} شرکت‌کننده • کلید مخفی
+                  {formatPersianNumber(activeContest?.participantsCount ?? 0)} شرکت‌کننده • کلید مخفی
                 </div>
               </div>
               <CalmButton
@@ -183,9 +188,9 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
             <div className="p-3.5 rounded-xl bg-[#F4F7F5] border border-[#E2EAE4] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[13px] font-bold text-[#111815] truncate">
-                  بازبینی گزارش‌های گروه «همبستگی تهران»
+                  بازبینی گزارش‌های گروه «{openGroupReports[0]?.groupName ?? 'بدون گزارش باز'}»
                 </div>
-                <div className="text-[11px] text-[#64736C]">۳ پیام مشکوک به تبلیغات</div>
+                <div className="text-[11px] text-[#64736C]">{formatPersianNumber(openGroupReports[0]?.reportsCount ?? 0)} گزارش باز</div>
               </div>
               <CalmButton
                 size="sm"

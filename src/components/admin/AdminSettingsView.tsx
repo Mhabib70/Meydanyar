@@ -17,9 +17,9 @@ export const AdminSettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
   const s = state.systemSettings;
 
   const services = [
-    { name: 'پاسخگویی هسته API', value: '۴۲ ms', status: 'پایدار', icon: <Server className="w-4 h-4 text-[#006B47]" /> },
-    { name: 'مصرف پایگاه داده', value: '۳۸٪', status: 'عادی', icon: <Database className="w-4 h-4 text-[#006B47]" /> },
-    { name: 'صف پیام‌رسان و اعلان', value: '۰ تاخیر', status: 'فعال', icon: <HardDrive className="w-4 h-4 text-[#006B47]" /> },
+    { name: 'هسته API', value: s.maintenanceMode ? '503' : '200', status: s.maintenanceMode ? 'نگهداری' : 'فعال', icon: <Server className="w-4 h-4 text-[#006B47]" /> },
+    { name: 'ذخیره‌سازی', value: 'JSON', status: 'فعال', icon: <Database className="w-4 h-4 text-[#006B47]" /> },
+    { name: 'ثبت‌نام کاربران', value: s.openRegistration ? 'فعال' : 'بسته', status: s.openRegistration ? 'فعال' : 'غیرفعال', icon: <HardDrive className="w-4 h-4 text-[#006B47]" /> },
   ];
 
   return (
@@ -67,12 +67,6 @@ export const AdminSettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
             danger: false,
           },
           {
-            key: 'adminTwoFactor' as const,
-            title: 'احراز هویت دومرحله‌ای مدیران (2FA)',
-            desc: 'الزامی برای ورود به مرکز فرماندهی و اجرای قرعه‌کشی',
-            danger: false,
-          },
-          {
             key: 'maintenanceMode' as const,
             title: 'حالت نگهداری و تعمیرات (Maintenance Mode)',
             desc: 'مسدودسازی موقت دسترسی کاربران عادی هنگام به‌روزرسانی',
@@ -109,7 +103,7 @@ export const AdminSettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
             <h2 className="text-[15.5px] font-extrabold text-[#111815]">
               پشتیبان‌گیری و مدیریت حافظه کش
             </h2>
-            <CalmBadge tone="emerald">خودکار · هر ۶ ساعت</CalmBadge>
+            <CalmBadge tone="neutral">پشتیبان دستی</CalmBadge>
           </div>
           <p className="text-[12px] text-[#64736C] mt-1 tabular-nums">
             آخرین نسخه پشتیبان کامل: {s.lastBackupAt} · حجم کش فعلی: {formatPersianNumber(s.cacheSizeMb)} مگابایت

@@ -142,7 +142,7 @@ export function useHamnavaStore() {
   const [route, setRoute] = useState<AppRoute>(initialRoute.route);
   const [selectedPostId, setSelectedPostId] = useState<string>(initialRoute.postId ?? 'post-1');
   const [selectedGroupId, setSelectedGroupId] = useState<string>(initialRoute.groupId ?? 'grp-rasht');
-  const [selectedCaseId, setSelectedCaseId] = useState<string>(initialRoute.caseId ?? 'case-4092');
+  const [selectedCaseId, setSelectedCaseId] = useState<string>(initialRoute.caseId ?? 'case-1');
   const [selectedProfileHandle, setSelectedProfileHandle] = useState<string | null>(
     initialRoute.handle ?? null
   );
@@ -1081,6 +1081,22 @@ export function useHamnavaStore() {
     [handleAuthError, pushToast, refreshFromServer]
   );
 
+  const updateGroup = useCallback(
+    async (groupId: string, payload: { name: string; description: string; city: string }) => {
+      try {
+        await apiRequest(`/api/admin/groups/${groupId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        await refreshFromServer();
+        pushToast('تنظیمات گروه ذخیره شد.');
+      } catch (err) {
+        handleAuthError(err);
+      }
+    },
+    [handleAuthError, pushToast, refreshFromServer]
+  );
+
   const resolveGroupReport = useCallback(
     async (reportId: string, status: 'muted' | 'dismissed') => {
       try {
@@ -1195,8 +1211,36 @@ export function useHamnavaStore() {
     [handleAuthError, pushToast, refreshFromServer]
   );
 
+  const updateContest = useCallback(
+    async (
+      contestId: string,
+      payload: {
+        title: string;
+        questionText: string;
+        questionType: 'mcq' | 'descriptive';
+        prizeCount: number;
+        prizeAmountLabel: string;
+        options: string[];
+        correctIndex: number;
+        imageUrl: string;
+      }
+    ) => {
+      try {
+        await apiRequest(`/api/admin/contests/${contestId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        await refreshFromServer();
+        pushToast('مسابقه به‌روزرسانی شد.');
+      } catch (err) {
+        handleAuthError(err);
+      }
+    },
+    [handleAuthError, pushToast, refreshFromServer]
+  );
+
   const toggleSystemSetting = useCallback(
-    async (key: 'openRegistration' | 'autoSpamFilter' | 'adminTwoFactor' | 'maintenanceMode') => {
+    async (key: 'openRegistration' | 'autoSpamFilter' | 'maintenanceMode') => {
       try {
         await apiRequest('/api/admin/system/toggle', {
           method: 'POST',
@@ -1271,6 +1315,7 @@ export function useHamnavaStore() {
   );
 
   const resetAllDemoData = useCallback(async () => {
+    if (!window.confirm('همه داده‌های سرور به حالت اولیه بازنشانی شود. ادامه می‌دهید؟')) return;
     try {
       await apiRequest('/api/admin/system/reset', { method: 'POST' });
       await refreshFromServer();
@@ -1347,12 +1392,14 @@ export function useHamnavaStore() {
     reviewVerificationRequest,
     togglePostPinExplore,
     reviewGroupStatus,
+    updateGroup,
     resolveGroupReport,
     addGatheringEvent,
     toggleContestFlag,
     runLotteryDraw,
     gradeDescriptiveEntry,
     createContest,
+    updateContest,
     toggleSystemSetting,
     runInstantBackup,
     clearSystemCache,

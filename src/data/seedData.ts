@@ -559,6 +559,7 @@ export const INITIAL_MODERATION_CASES: ModerationCase[] = [
     caseCode: 'MY-1001',
     title: 'گزارش محتوای تکراری',
     postId: 'post-1',
+    commentId: 'comment-1',
     postTitle: 'گردهمایی شبانه میدان آزادی',
     postAuthor: 'امیرحسین رضایی',
     postImageUrl: ASSETS.azadiTower,
@@ -580,6 +581,8 @@ export const INITIAL_MODERATION_CASES: ModerationCase[] = [
 export const INITIAL_GROUP_REPORTS: GroupReport[] = [
   {
     id: 'gr-1',
+    groupId: 'grp-isfahan',
+    senderUserId: 'u-zahra',
     groupName: 'تالار اصفهان',
     summary: 'گزارش محتوای نامرتبط',
     senderHandle: '@zahra',
@@ -591,6 +594,7 @@ export const INITIAL_GROUP_REPORTS: GroupReport[] = [
 export const INITIAL_VERIFICATION_REQUESTS: VerificationRequest[] = [
   {
     id: 'vr-1',
+    userId: 'u-zahra',
     name: 'زهرا کریمی',
     roleLabel: 'عضو جدید',
     statsLabel: '۲ پست • ۲۱ دنبال‌کننده',
@@ -618,7 +622,6 @@ export const INITIAL_AUDIT_LOGS: AuditLogItem[] = [
 export const INITIAL_SYSTEM_SETTINGS: SystemSettings = {
   openRegistration: true,
   autoSpamFilter: true,
-  adminTwoFactor: false,
   maintenanceMode: false,
   lastBackupAt: 'هرگز',
   cacheSizeMb: 120,

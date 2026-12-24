@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Ban,
@@ -32,7 +32,14 @@ export const AdminCaseReviewView: React.FC<{ store: HamnavaStore }> = ({ store }
   );
   const [auditNote, setAuditNote] = useState(currentCase?.auditNote ?? '');
 
+  useEffect(() => {
+    setVerdict(currentCase?.verdict ?? 'delete_warn');
+    setAuditNote(currentCase?.auditNote ?? '');
+  }, [currentCase?.id, currentCase?.verdict, currentCase?.auditNote]);
+
   if (!currentCase) return null;
+
+  const caseIndex = state.cases.findIndex((item) => item.id === currentCase.id);
 
   const verdictOptions: {
     id: NonNullable<ModerationCase['verdict']>;
@@ -84,7 +91,7 @@ export const AdminCaseReviewView: React.FC<{ store: HamnavaStore }> = ({ store }
           </span>
         </span>
       }
-      subtitle={`ارجاع‌شده از #میدان_شهرداری_رشت · ${formatPersianNumber(currentCase.reportCount)} گزارش کاربری`}
+      subtitle={`ثبت‌شده در ${currentCase.reportedAt} · ${formatPersianNumber(currentCase.reportCount)} گزارش کاربری`}
       headerRight={
         <CalmBadge tone={currentCase.status === 'pending' ? 'danger' : 'emerald'}>
           {currentCase.status === 'pending' ? 'در انتظار تصمیم ناظر' : 'حکم ثبت و مختومه شد'}
@@ -97,7 +104,7 @@ export const AdminCaseReviewView: React.FC<{ store: HamnavaStore }> = ({ store }
           <ArrowRight className="w-4 h-4" />
           <span>بازگشت به صف نظارت</span>
         </CalmButton>
-        <CalmBadge tone="neutral">پرونده ۱ از ۱۴</CalmBadge>
+        <CalmBadge tone="neutral">پرونده {toPersianDigits(caseIndex + 1)} از {toPersianDigits(state.cases.length)}</CalmBadge>
       </div>
 
       {/* Top KPI Cards */}
@@ -134,7 +141,9 @@ export const AdminCaseReviewView: React.FC<{ store: HamnavaStore }> = ({ store }
                 دیدگاه ثبت‌شده زیر پست سنجاق‌شده «{currentCase.postTitle}»
               </p>
             </div>
-            <CalmBadge tone="danger">لینک تبلیغاتی مشکوک</CalmBadge>
+            <CalmBadge tone={currentCase.priority === 'urgent' ? 'danger' : 'neutral'}>
+              {currentCase.priority === 'urgent' ? 'اولویت فوری' : 'اولویت عادی'}
+            </CalmBadge>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
@@ -151,14 +160,14 @@ export const AdminCaseReviewView: React.FC<{ store: HamnavaStore }> = ({ store }
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                <CalmBadge tone="danger">لینک خارجی تاییدنشده</CalmBadge>
-                <CalmBadge tone="neutral">تکرار در ۶ پست دیگر</CalmBadge>
+                <CalmBadge tone="neutral">{formatPersianNumber(currentCase.reportCount)} گزارش کاربری</CalmBadge>
+                <CalmBadge tone="neutral">{currentCase.caseCode}</CalmBadge>
               </div>
             </div>
 
             <div className="md:col-span-5 p-3 rounded-xl bg-[#EFF7F2] border border-[#C6E2D2] flex flex-col justify-between">
               <div className="text-[11.5px] font-bold text-[#005437] mb-2">
-                پست مرجع (#میدان_شهرداری_رشت)
+                پست مرجع • {currentCase.postTitle}
               </div>
               <MediaImage
                 src={currentCase.postImageUrl}
