@@ -24,6 +24,7 @@ import {
 } from './src/utils/hamnavaLogic.ts';
 import { getDb, resetDb, saveDb, UPLOADS_DIR } from './server/db.ts';
 import type { ServerDatabase, StoredSession } from './server/db.ts';
+import { createRateLimit } from './server/rateLimit.ts';
 import {
   createSessionToken,
   detectImageExtensionFromMagic,
@@ -52,6 +53,9 @@ function readCliArg(name: string): string | undefined {
 const PORT = Number(readCliArg('--port') || process.env.PORT) || 3000;
 const HOST = readCliArg('--host') || '0.0.0.0';
 const isProduction = process.env.NODE_ENV === 'production';
+const registerRateLimit = createRateLimit({ keyPrefix: 'auth-register', windowMs: 15 * 60 * 1000, max: 5 });
+const loginRateLimit = createRateLimit({ keyPrefix: 'auth-login', windowMs: 15 * 60 * 1000, max: 10 });
+const adminLoginRateLimit = createRateLimit({ keyPrefix: 'admin-login', windowMs: 15 * 60 * 1000, max: 5 });
 
 // Extend Express Request safely
 interface AuthRequest extends Request {
@@ -380,7 +384,7 @@ async function startServer() {
   });
 
   // --- Authentication Routes (Phone-first + Handle support, scrypt + Bearer Token) ---
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', registerRateLimit, (req, res) => {
     const db = getDb();
     if (!db.systemSettings.openRegistration) {
       res.status(403).json({ error: 'ثبت‌نام کاربران جدید موقتاً غیرفعال است.' });
@@ -407,8 +411,8 @@ async function startServer() {
       res.status(400).json({ error: 'نام کاربری انگلیسی باید حداقل ۳ حرف/عدد باشد.' });
       return;
     }
-    if (password.length < 6) {
-      res.status(400).json({ error: 'رمز عبور باید حداقل ۶ نویسه باشد.' });
+    if (password.length < 8 || password.length > 128) {
+      res.status(400).json({ error: 'رمز عبور باید بین ۸ تا ۱۲۸ نویسه باشد.' });
       return;
     }
 
@@ -475,7 +479,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', loginRateLimit, (req, res) => {
     const db = getDb();
     const rawInput = sanitizeTextInput(req.body?.identifier || req.body?.phone, 60);
     const normalizedPhone = normalizePhone(rawInput);
@@ -484,6 +488,10 @@ async function startServer() {
 
     if (!rawInput || !password) {
       res.status(400).json({ error: 'شماره تلفن یا نام کاربری و رمز عبور را کامل وارد کنید.' });
+      return;
+    }
+    if (password.length > 128) {
+      res.status(400).json({ error: 'رمز عبور ورودی نامعتبر است.' });
       return;
     }
 
@@ -550,11 +558,15 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/login', (req: AuthRequest, res) => {
+  app.post('/api/admin/login', adminLoginRateLimit, (req: AuthRequest, res) => {
     const db = getDb();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password) {
       res.status(400).json({ error: 'رمز عبور مدیر را وارد کنید.' });
+      return;
+    }
+    if (password.length > 128) {
+      res.status(400).json({ error: 'رمز عبور ورودی نامعتبر است.' });
       return;
     }
     if (!isAdminPasscodeConfigured()) {

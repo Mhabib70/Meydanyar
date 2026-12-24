@@ -167,7 +167,7 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
 
               <div>
                 <label className="block text-[12px] font-semibold text-[#43504A] mb-1.5">
-                  رمز عبور (حداقل ۶ نویسه)
+                  رمز عبور (حداقل ۸ نویسه)
                 </label>
                 <input
                   type="password"
