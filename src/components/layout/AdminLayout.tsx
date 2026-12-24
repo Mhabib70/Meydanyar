@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
 import type { AppRoute } from '../../types/hamnava';
-import { toPersianDigits } from '../../utils/hamnavaLogic';
+import { formatPersianNumber, toPersianDigits } from '../../utils/hamnavaLogic';
 import { CalmBadge, CalmButton, FramedAvatar } from '../ui/CalmKit';
 
 interface AdminLayoutProps {
@@ -34,7 +34,18 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   children,
 }) => {
   const { route, navigate, state, adminSearch, setAdminSearch, theme, toggleTheme } = store;
-  const openCases = state.cases.filter((c) => c.status === 'pending').length;
+  const pendingCases = state.cases.filter((c) => c.status === 'pending');
+  const openCases = pendingCases.length;
+  const trendingTags = Object.entries(
+    state.posts.reduce<Record<string, number>>((accumulator, post) => {
+      post.hashtags.forEach((tag) => {
+        accumulator[tag] = (accumulator[tag] ?? 0) + 1;
+      });
+      return accumulator;
+    }, {})
+  )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
 
   const sidebarLinks: { id: AppRoute; label: string; shortLabel: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'admin-dashboard', label: 'داشبورد کلان وب‌اپ', shortLabel: 'داشبورد', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -91,7 +102,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             {openCases > 0 && (
               <button
                 type="button"
-                onClick={() => navigate('admin-case-review', { caseId: 'case-4092' })}
+                onClick={() => {
+                  const firstCase = pendingCases[0];
+                  if (firstCase) navigate('admin-case-review', { caseId: firstCase.id });
+                }}
                 className="hidden sm:inline-flex"
               >
                 <CalmBadge tone="danger">
@@ -190,14 +204,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               </span>
             </div>
             <div className="space-y-2.5 text-[12px]">
-              {[
-                { tag: '#میدان_شهرداری_رشت', count: '۱۸,۴۲۰' },
-                { tag: '#پرچم_ایران', count: '۹,۸۵۰' },
-                { tag: '#میرزا_کوچک_خان', count: '۶,۳۱۰' },
-              ].map((t) => (
-                <div key={t.tag} className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#006B47] truncate">{t.tag}</span>
-                  <span className="text-[#64736C] tabular-nums">{t.count}</span>
+              {trendingTags.map(([tag, count]) => (
+                <div key={tag} className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#006B47] truncate">#{tag}</span>
+                  <span className="text-[#64736C] tabular-nums">{formatPersianNumber(count)}</span>
                 </div>
               ))}
             </div>

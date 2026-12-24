@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AtSign,
   Bell,
@@ -8,6 +8,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
+import { apiRequest } from '../../utils/apiClient';
 import { formatPersianNumber } from '../../utils/hamnavaLogic';
 import {
   CalmBadge,
@@ -16,6 +17,15 @@ import {
   FramedAvatar,
   MediaImage,
 } from '../ui/CalmKit';
+
+const pushKeyToUint8Array = (value: string): ArrayBuffer => {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+  const raw = window.atob(padded);
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+  return bytes.buffer as ArrayBuffer;
+};
 
 export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const {
@@ -26,9 +36,100 @@ export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
     actOnNotification,
     togglePrivacySetting,
     toggleFollowUser,
+    pushToast,
   } = store;
 
   const [filter, setFilter] = useState<'all' | 'unread' | 'mentions' | 'follows' | 'likes'>('all');
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
+  );
+  const [pushConfigured, setPushConfigured] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ configured: boolean }>('/api/push/config')
+      .then((config) => {
+        if (active) setPushConfigured(config.configured);
+      })
+      .catch(() => undefined);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((registration) => registration.pushManager.getSubscription())
+        .then((subscription) => {
+          if (active) setPushSubscribed(Boolean(subscription));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handlePushToggle = async () => {
+    if (!pushConfigured) {
+      pushToast('Web Push با VAPID در سرور تنظیم نشده است.', 'info');
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      if (pushSubscribed) {
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          await apiRequest('/api/push/subscriptions', {
+            method: 'DELETE',
+            body: JSON.stringify({ endpoint: subscription.endpoint }),
+          });
+          await subscription.unsubscribe();
+        }
+        setPushSubscribed(false);
+        pushToast('اشتراک Push مرورگر لغو شد.', 'info');
+        return;
+      }
+      const permission = Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+      setNotificationPermission(permission);
+      if (permission !== 'granted') throw new Error('دسترسی اعلان مرورگر داده نشد.');
+      const config = await apiRequest<{ configured: boolean; publicKey: string | null }>('/api/push/config');
+      if (!config.configured || !config.publicKey) throw new Error('کلید VAPID در دسترس نیست.');
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: pushKeyToUint8Array(config.publicKey),
+      });
+      await apiRequest('/api/push/subscriptions', {
+        method: 'POST',
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+      setPushSubscribed(true);
+      pushToast('اشتراک Web Push با موفقیت ثبت شد.');
+    } catch (error) {
+      pushToast((error as Error).message || 'ثبت اشتراک Push انجام نشد.', 'error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleBrowserNotifications = async () => {
+    if (typeof Notification === 'undefined') {
+      pushToast('این مرورگر از اعلان‌های سیستمی پشتیبانی نمی‌کند.', 'info');
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      await togglePrivacySetting('browserNotifications', !state.privacySettings.browserNotifications);
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    setNotificationPermission(permission);
+    if (permission === 'granted') {
+      await togglePrivacySetting('browserNotifications', true);
+      pushToast('اعلان‌های مرورگر هنگام باز بودن میدان‌یار فعال شد.');
+    } else {
+      pushToast('دسترسی اعلان مرورگر داده نشد.', 'info');
+    }
+  };
 
   const unreadCount = state.notifications.filter((n) => !n.read).length;
 
@@ -52,6 +153,13 @@ export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
     { id: 'follows', label: 'دنبال‌کنندگان و دعوت', count: state.notifications.filter((n) => n.type === 'follow' || n.type === 'invite').length, icon: <UserPlus className="w-4 h-4" /> },
     { id: 'likes', label: 'پسندیدن‌ها و رویداد', count: state.notifications.filter((n) => n.type === 'like' || n.type === 'event').length, icon: <Heart className="w-4 h-4" /> },
   ] as const;
+
+  const notificationStats = [
+    { label: 'خوانده‌نشده', value: unreadCount },
+    { label: 'دیدگاه و اشاره', value: state.notifications.filter((n) => n.type === 'comment' || n.type === 'mention').length },
+    { label: 'دنبال‌کننده و دعوت', value: state.notifications.filter((n) => n.type === 'follow' || n.type === 'invite').length },
+    { label: 'پسندیدن و رویداد', value: state.notifications.filter((n) => n.type === 'like' || n.type === 'event').length },
+  ];
 
   const renderItem = (n: typeof state.notifications[number]) => (
     <div
@@ -192,20 +300,48 @@ export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
 
         <section className="calm-card p-4 space-y-3.5">
           <h2 className="text-[13.5px] font-bold text-[#111815]">تنظیمات اعلان</h2>
-          {[
-            { key: 'browserNotifications' as const, label: 'اعلان‌های فوری مرورگر' },
-            { key: 'directMentionAlerts' as const, label: 'اشاره و پاسخ مستقیم' },
-            { key: 'weeklyDigest' as const, label: 'گزارش هفتگی تعامل‌ها' },
-          ].map((s) => (
-            <div key={s.key} className="flex items-center justify-between gap-2">
-              <span className="text-[12.5px] font-medium text-[#43504A]">{s.label}</span>
-              <CalmSwitch
-                checked={state.privacySettings[s.key]}
-                onChange={() => togglePrivacySetting(s.key)}
-                label={s.label}
-              />
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[12.5px] font-medium text-[#43504A]">اعلان‌های مرورگر</span>
+              <div className="text-[10.5px] text-[#64736C] mt-0.5">فقط هنگام باز بودن میدان‌یار</div>
             </div>
-          ))}
+            <CalmSwitch
+              checked={state.privacySettings.browserNotifications && notificationPermission === 'granted'}
+              onChange={() => void handleBrowserNotifications()}
+              label="اعلان‌های مرورگر"
+            />
+          </div>
+          {notificationPermission === 'denied' && (
+            <p className="text-[11px] text-[#8C2D3D]">دسترسی اعلان در مرورگر مسدود شده است؛ از تنظیمات مرورگر آن را مجاز کنید.</p>
+          )}
+          {notificationPermission === 'unsupported' && (
+            <p className="text-[11px] text-[#64736C]">این مرورگر از اعلان‌های سیستمی پشتیبانی نمی‌کند.</p>
+          )}
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[12.5px] font-medium text-[#43504A]">Web Push مرورگر</span>
+              <div className="text-[10.5px] text-[#64736C] mt-0.5">
+                {pushConfigured ? 'ارسال حتی هنگام بسته بودن برنامه' : 'نیازمند تنظیم VAPID در سرور'}
+              </div>
+            </div>
+            <CalmButton
+              type="button"
+              variant={pushSubscribed ? 'danger' : 'secondary'}
+              size="sm"
+              disabled={pushBusy || !state.isAuthenticated}
+              onClick={() => void handlePushToggle()}
+            >
+              {pushBusy ? 'در حال پردازش...' : pushSubscribed ? 'لغو اشتراک' : 'فعال‌سازی Push'}
+            </CalmButton>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12.5px] font-medium text-[#43504A]">اشاره و پاسخ مستقیم</span>
+            <CalmSwitch
+              checked={state.privacySettings.directMentionAlerts}
+              onChange={() => togglePrivacySetting('directMentionAlerts')}
+              label="اشاره و پاسخ مستقیم"
+            />
+          </div>
         </section>
       </aside>
 
@@ -277,22 +413,19 @@ export const NotificationsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
       <aside className="hidden lg:flex lg:col-span-3 flex-col gap-4 sticky top-20">
         <section className="calm-card p-4">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-[13.5px] font-bold text-[#111815]">خلاصه این هفته</h2>
-            <span className="text-[11px] font-semibold text-[#006B47]">۷ روز اخیر</span>
+            <h2 className="text-[13.5px] font-bold text-[#111815]">خلاصه اعلان‌های شما</h2>
+            <span className="text-[11px] font-semibold text-[#006B47]">داده زنده سرور</span>
           </div>
           <div className="grid grid-cols-2 gap-2.5">
-            {[
-              { label: 'بازدید پروفایل', val: '۱,۴۲۰', color: 'text-[#111815]' },
-              { label: 'پسندیدن جدید', val: '۳۸۴', color: 'text-[#8C2D3D]' },
-              { label: 'دنبال‌کننده تازه', val: '۴۶', color: 'text-[#006B47]' },
-              { label: 'اشاره و پاسخ', val: '۱۹', color: 'text-[#111815]' },
-            ].map((s) => (
+            {notificationStats.map((stat, index) => (
               <div
-                key={s.label}
+                key={stat.label}
                 className="p-3 rounded-xl bg-[#F4F7F5] border border-[#E2EAE4]"
               >
-                <div className={`text-lg font-extrabold tabular-nums ${s.color}`}>{s.val}</div>
-                <div className="text-[11px] text-[#64736C] mt-0.5">{s.label}</div>
+                <div className={`text-lg font-extrabold tabular-nums ${index === 1 ? 'text-[#8C2D3D]' : index === 2 ? 'text-[#006B47]' : 'text-[#111815]'}`}>
+                  {formatPersianNumber(stat.value)}
+                </div>
+                <div className="text-[11px] text-[#64736C] mt-0.5">{stat.label}</div>
               </div>
             ))}
           </div>

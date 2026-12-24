@@ -17,7 +17,10 @@ export const AdminPostsView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
       tab === 'pinned'
         ? state.posts.filter((p) => p.pinnedInExplore)
         : tab === 'reported'
-        ? []
+        ? state.posts.filter(
+            (post) =>
+              (post.reportCount ?? 0) > 0 || state.cases.some((moderationCase) => moderationCase.postId === post.id)
+          )
         : state.posts;
     if (!q) return base;
     return base.filter(
@@ -27,7 +30,7 @@ export const AdminPostsView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
         p.city.toLowerCase().includes(q) ||
         p.hashtags.some((t) => t.toLowerCase().includes(q))
     );
-  }, [state.posts, tab, q]);
+  }, [state.posts, state.cases, tab, q]);
 
   const displayedCases = useMemo(() => {
     if (!q) return state.cases;
@@ -50,7 +53,7 @@ export const AdminPostsView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
         <div className="calm-card p-4">
           <div className="text-[12px] text-[#64736C] font-semibold">کل پست‌ها</div>
           <div className="text-2xl font-extrabold tabular-nums mt-1">
-            {formatPersianNumber(12840 + state.posts.length - 4)}
+            {formatPersianNumber(state.posts.length)}
           </div>
         </div>
         <div className="calm-card p-4">

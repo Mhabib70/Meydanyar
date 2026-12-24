@@ -352,7 +352,7 @@ export function routeToPath(
     case 'admin-settings':
       return '/admin/settings';
     case 'admin-case-review':
-      return params?.caseId ? `/admin/cases/${encodeURIComponent(params.caseId)}` : '/admin/cases/case-4092';
+      return params?.caseId ? `/admin/cases/${encodeURIComponent(params.caseId)}` : '/admin/cases/case-1';
   }
 }
 

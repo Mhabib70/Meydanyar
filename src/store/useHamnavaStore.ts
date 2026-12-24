@@ -35,7 +35,6 @@ import { apiRequest, readFileAsDataUrl, setAuthToken } from '../utils/apiClient'
 import { pathToRoute, routeToPath } from '../utils/hamnavaLogic';
 
 const THEME_KEY = 'hamnava_theme';
-const REMINDERS_KEY = 'hamnava_event_reminders';
 
 interface ServerStatePayload {
   auth: {
@@ -125,15 +124,6 @@ function loadTheme(): 'light' | 'dark' {
   }
 }
 
-function loadReminders(): string[] {
-  try {
-    const raw = window.localStorage.getItem(REMINDERS_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
-}
-
 export function useHamnavaStore() {
   const initialRoute = useMemo(() => pathToRoute(window.location.pathname), []);
 
@@ -142,7 +132,7 @@ export function useHamnavaStore() {
   const [route, setRoute] = useState<AppRoute>(initialRoute.route);
   const [selectedPostId, setSelectedPostId] = useState<string>(initialRoute.postId ?? 'post-1');
   const [selectedGroupId, setSelectedGroupId] = useState<string>(initialRoute.groupId ?? 'grp-rasht');
-  const [selectedCaseId, setSelectedCaseId] = useState<string>(initialRoute.caseId ?? 'case-4092');
+  const [selectedCaseId, setSelectedCaseId] = useState<string>(initialRoute.caseId ?? 'case-1');
   const [selectedProfileHandle, setSelectedProfileHandle] = useState<string | null>(
     initialRoute.handle ?? null
   );
@@ -152,9 +142,9 @@ export function useHamnavaStore() {
   const [adminSearch, setAdminSearch] = useState<string>('');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(loadTheme);
-  const [remindedEventIds, setRemindedEventIds] = useState<string[]>(loadReminders);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const toastTimerRefs = useRef<number[]>([]);
+  const knownNotificationIds = useRef<Set<string> | null>(null);
 
   // Apply Dark Mode class to <html>
   useEffect(() => {
@@ -174,15 +164,6 @@ export function useHamnavaStore() {
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
-
-  // Persist event reminder IDs (tiny UI preference)
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(REMINDERS_KEY, JSON.stringify(remindedEventIds));
-    } catch {
-      // ignore
-    }
-  }, [remindedEventIds]);
 
   // Pure clock tick — NEVER serializes state to localStorage!
   useEffect(() => {
@@ -249,6 +230,36 @@ export function useHamnavaStore() {
         blockedUserIds: data.blockedUserIds,
         mutedUserIds: data.mutedUserIds,
       });
+
+      const currentNotificationIds = new Set(data.notifications.map((notification) => notification.id));
+      if (knownNotificationIds.current === null) {
+        knownNotificationIds.current = currentNotificationIds;
+      } else {
+        const newNotifications = data.notifications.filter(
+          (notification) => !knownNotificationIds.current?.has(notification.id) && !notification.read
+        );
+        knownNotificationIds.current = currentNotificationIds;
+        if (
+          data.privacySettings.browserNotifications &&
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted'
+        ) {
+          for (const notification of newNotifications) {
+            if (
+              !data.privacySettings.directMentionAlerts &&
+              (notification.type === 'mention' || notification.type === 'comment')
+            ) {
+              continue;
+            }
+            const browserNotification = new Notification('میدان‌یار', {
+              body: `${notification.actorName} ${notification.text}`,
+              icon: '/pwa-192x192.png',
+              tag: notification.id,
+            });
+            browserNotification.onclick = () => window.focus();
+          }
+        }
+      }
     } catch {
       // Keep current view state if offline
     } finally {
@@ -381,10 +392,23 @@ export function useHamnavaStore() {
   const login = useCallback(
     async (payload: { identifier: string; password: string }) => {
       try {
-        const res = await apiRequest<{ token: string; isAdmin?: boolean }>('/api/auth/login', {
+        const res = await apiRequest<{
+          token?: string;
+          isAdmin?: boolean;
+          requiresTotp?: boolean;
+          requiresSms?: boolean;
+          challengeToken?: string;
+        }>('/api/auth/login', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        if (res.requiresTotp && res.challengeToken) {
+          return { ok: true, requiresTotp: true, challengeToken: res.challengeToken };
+        }
+        if (res.requiresSms && res.challengeToken) {
+          return { ok: true, requiresSms: true, challengeToken: res.challengeToken };
+        }
+        if (!res.token) throw new Error('پاسخ ورود سرور معتبر نیست.');
         setAuthToken(res.token);
         await refreshFromServer();
         pushToast(
@@ -392,6 +416,46 @@ export function useHamnavaStore() {
             ? 'با موفقیت با دسترسی مدیریت وارد میدان یار شدید.'
             : 'با موفقیت وارد حساب میدان یار شدید.'
         );
+        return { ok: true, isAdmin: Boolean(res.isAdmin), requiresTotp: false };
+      } catch (err) {
+        const msg = (err as Error).message;
+        pushToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+    },
+    [pushToast, refreshFromServer]
+  );
+
+  const loginWithTotp = useCallback(
+    async (payload: { challengeToken: string; code: string }) => {
+      try {
+        const res = await apiRequest<{ token: string; isAdmin?: boolean }>('/api/auth/login/totp', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setAuthToken(res.token);
+        await refreshFromServer();
+        pushToast('ورود با احراز هویت دوم مرحله‌ای انجام شد.');
+        return { ok: true, isAdmin: Boolean(res.isAdmin) };
+      } catch (err) {
+        const msg = (err as Error).message;
+        pushToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+    },
+    [pushToast, refreshFromServer]
+  );
+
+  const loginWithSms = useCallback(
+    async (payload: { challengeToken: string; code: string }) => {
+      try {
+        const res = await apiRequest<{ token: string; isAdmin?: boolean }>('/api/auth/login/sms', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setAuthToken(res.token);
+        await refreshFromServer();
+        pushToast('ورود با کد پیامکی انجام شد.');
         return { ok: true, isAdmin: Boolean(res.isAdmin) };
       } catch (err) {
         const msg = (err as Error).message;
@@ -414,32 +478,12 @@ export function useHamnavaStore() {
     navigate('timeline');
   }, [navigate, pushToast, refreshFromServer]);
 
-  const claimAdminPassword = useCallback(
-    async (phone: string, password: string) => {
-      try {
-        const res = await apiRequest<{ token: string }>('/api/admin/claim', {
-          method: 'POST',
-          body: JSON.stringify({ phone, password }),
-        });
-        setAuthToken(res.token);
-        await refreshFromServer();
-        pushToast('رمز مدیر کل سیستم تنظیم و پنل مدیریت فعال شد.');
-        return { ok: true };
-      } catch (err) {
-        const msg = (err as Error).message;
-        pushToast(msg, 'error');
-        return { ok: false, error: msg };
-      }
-    },
-    [pushToast, refreshFromServer]
-  );
-
   const loginAdmin = useCallback(
-    async (phone: string, password: string) => {
+    async (password: string) => {
       try {
         const res = await apiRequest<{ token: string }>('/api/admin/login', {
           method: 'POST',
-          body: JSON.stringify({ phone, password }),
+          body: JSON.stringify({ password }),
         });
         setAuthToken(res.token);
         await refreshFromServer();
@@ -495,6 +539,7 @@ export function useHamnavaStore() {
       imageUrls?: string[];
       imageAlt?: string;
       audience?: PostItem['audience'];
+      groupId?: string;
       poll?: PostItem['poll'];
       eventInfo?: PostItem['eventInfo'];
       category?: PostItem['category'];
@@ -708,6 +753,7 @@ export function useHamnavaStore() {
       city: string;
       imageUrls: string[];
       audience: 'public' | 'followers' | 'group';
+      groupId?: string;
     }) => {
       if (!requireAuthClient()) return false;
       try {
@@ -791,15 +837,17 @@ export function useHamnavaStore() {
   // --- Conversations & Messages ---
   const sendMessage = useCallback(
     async (conversationId: string, text: string, imageUrl?: string) => {
-      if (!requireAuthClient()) return;
+      if (!requireAuthClient()) return { ok: false as const };
       try {
         await apiRequest(`/api/conversations/${conversationId}/messages`, {
           method: 'POST',
           body: JSON.stringify({ text, imageUrl }),
         });
         await refreshFromServer();
+        return { ok: true as const };
       } catch (err) {
         handleAuthError(err);
+        return { ok: false as const, error: (err as Error).message };
       }
     },
     [handleAuthError, refreshFromServer, requireAuthClient]
@@ -935,20 +983,6 @@ export function useHamnavaStore() {
     [handleAuthError, pushToast, refreshFromServer, requireAuthClient]
   );
 
-  const toggleEventReminder = useCallback(
-    (eventId: string, title: string) => {
-      setRemindedEventIds((prev) => {
-        const exists = prev.includes(eventId);
-        pushToast(
-          exists ? `یادآور «${title}» لغو شد.` : `یادآور برای رویداد «${title}» فعال شد.`,
-          'info'
-        );
-        return exists ? prev.filter((x) => x !== eventId) : [...prev, eventId];
-      });
-    },
-    [pushToast]
-  );
-
   // --- Profile & Settings ---
   const updateProfile = useCallback(
     async (patch: Partial<Pick<UserAccount, 'name' | 'handle' | 'bio' | 'city' | 'website' | 'avatarUrl'>>) => {
@@ -968,15 +1002,19 @@ export function useHamnavaStore() {
   );
 
   const togglePrivacySetting = useCallback(
-    async (key: keyof UserPrivacySettings) => {
+    async (key: keyof UserPrivacySettings, value?: boolean) => {
       if (!requireAuthClient()) return;
-      await apiRequest('/api/settings/privacy', {
-        method: 'PATCH',
-        body: JSON.stringify({ key }),
-      });
-      await refreshFromServer();
+      try {
+        await apiRequest('/api/settings/privacy', {
+          method: 'PATCH',
+          body: JSON.stringify({ key, ...(typeof value === 'boolean' ? { value } : {}) }),
+        });
+        await refreshFromServer();
+      } catch (err) {
+        handleAuthError(err);
+      }
     },
-    [refreshFromServer, requireAuthClient]
+    [handleAuthError, refreshFromServer, requireAuthClient]
   );
 
   const logoutOtherSessions = useCallback(async () => {
@@ -1101,6 +1139,22 @@ export function useHamnavaStore() {
     [handleAuthError, pushToast, refreshFromServer]
   );
 
+  const updateGroup = useCallback(
+    async (groupId: string, payload: { name: string; description: string; city: string }) => {
+      try {
+        await apiRequest(`/api/admin/groups/${groupId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        await refreshFromServer();
+        pushToast('تنظیمات گروه ذخیره شد.');
+      } catch (err) {
+        handleAuthError(err);
+      }
+    },
+    [handleAuthError, pushToast, refreshFromServer]
+  );
+
   const resolveGroupReport = useCallback(
     async (reportId: string, status: 'muted' | 'dismissed') => {
       try {
@@ -1200,6 +1254,8 @@ export function useHamnavaStore() {
       options: string[];
       correctIndex: number;
       imageUrl: string;
+      startsAt?: string;
+      endsAt?: string;
     }) => {
       try {
         await apiRequest('/api/admin/contests', {
@@ -1215,8 +1271,38 @@ export function useHamnavaStore() {
     [handleAuthError, pushToast, refreshFromServer]
   );
 
+  const updateContest = useCallback(
+    async (
+      contestId: string,
+      payload: {
+        title: string;
+        questionText: string;
+        questionType: 'mcq' | 'descriptive';
+        prizeCount: number;
+        prizeAmountLabel: string;
+        options: string[];
+        correctIndex: number;
+        imageUrl: string;
+        startsAt?: string;
+        endsAt?: string;
+      }
+    ) => {
+      try {
+        await apiRequest(`/api/admin/contests/${contestId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        await refreshFromServer();
+        pushToast('مسابقه به‌روزرسانی شد.');
+      } catch (err) {
+        handleAuthError(err);
+      }
+    },
+    [handleAuthError, pushToast, refreshFromServer]
+  );
+
   const toggleSystemSetting = useCallback(
-    async (key: 'openRegistration' | 'autoSpamFilter' | 'adminTwoFactor' | 'maintenanceMode') => {
+    async (key: 'openRegistration' | 'autoSpamFilter' | 'maintenanceMode') => {
       try {
         await apiRequest('/api/admin/system/toggle', {
           method: 'POST',
@@ -1291,6 +1377,7 @@ export function useHamnavaStore() {
   );
 
   const resetAllDemoData = useCallback(async () => {
+    if (!window.confirm('همه داده‌های سرور به حالت اولیه بازنشانی شود. ادامه می‌دهید؟')) return;
     try {
       await apiRequest('/api/admin/system/reset', { method: 'POST' });
       await refreshFromServer();
@@ -1314,7 +1401,6 @@ export function useHamnavaStore() {
     adminSearch,
     toasts,
     theme,
-    remindedEventIds,
     toggleTheme,
     setSelectedConversationId,
     setLightboxImage,
@@ -1326,8 +1412,9 @@ export function useHamnavaStore() {
     refreshFromServer,
     register,
     login,
+    loginWithTotp,
+    loginWithSms,
     logout,
-    claimAdminPassword,
     loginAdmin,
     uploadImageFile,
     createPost,
@@ -1358,7 +1445,6 @@ export function useHamnavaStore() {
     toggleGroupMembership,
     openGroupChat,
     createGroup,
-    toggleEventReminder,
     updateProfile,
     togglePrivacySetting,
     logoutOtherSessions,
@@ -1368,12 +1454,14 @@ export function useHamnavaStore() {
     reviewVerificationRequest,
     togglePostPinExplore,
     reviewGroupStatus,
+    updateGroup,
     resolveGroupReport,
     addGatheringEvent,
     toggleContestFlag,
     runLotteryDraw,
     gradeDescriptiveEntry,
     createContest,
+    updateContest,
     toggleSystemSetting,
     runInstantBackup,
     clearSystemCache,

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Shield } from 'lucide-react';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
+import type { UserRole } from '../../types/hamnava';
 import {
   filterUsers,
   formatPersianNumber,
@@ -22,6 +23,8 @@ export const AdminUsersView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
   );
 
   const pendingVerifications = state.verificationRequests.filter((r) => r.status === 'pending');
+  const onlineUsers = state.users.filter((user) => user.isOnline).length;
+  const suspendedUsers = state.users.filter((user) => user.status === 'suspended').length;
 
   return (
     <AdminLayout
@@ -29,20 +32,20 @@ export const AdminUsersView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
       title="مدیریت کاربران و نقش‌ها"
       subtitle="کنترل دسترسی، تایید هویت سبز و بررسی تخلفات کاربری"
       headerRight={
-        <CalmBadge tone="emerald">۴۸,۳۲۰ کاربر ثبت‌شده</CalmBadge>
+        <CalmBadge tone="emerald">{formatPersianNumber(state.users.length)} کاربر ثبت‌شده</CalmBadge>
       }
     >
       {/* KPIs */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="calm-card p-4">
           <div className="text-[12px] text-[#64736C] font-semibold">کل کاربران</div>
-          <div className="text-2xl font-extrabold tabular-nums mt-1">۴۸,۳۲۰</div>
-          <div className="text-[11px] font-semibold text-[#006B47] mt-0.5">۱,۲۴۰+ امروز</div>
+          <div className="text-2xl font-extrabold tabular-nums mt-1">{formatPersianNumber(state.users.length)}</div>
+          <div className="text-[11px] font-semibold text-[#006B47] mt-0.5">کاربر در سامانه</div>
         </div>
         <div className="calm-card p-4">
           <div className="text-[12px] text-[#64736C] font-semibold">آنلاین هم‌اکنون</div>
-          <div className="text-2xl font-extrabold text-[#006B47] tabular-nums mt-1">۶,۸۴۰</div>
-          <div className="text-[11px] text-[#64736C] mt-0.5">۱۴٪ کاربران فعال</div>
+          <div className="text-2xl font-extrabold text-[#006B47] tabular-nums mt-1">{formatPersianNumber(onlineUsers)}</div>
+          <div className="text-[11px] text-[#64736C] mt-0.5">{formatPersianNumber(state.users.length ? Math.round((onlineUsers / state.users.length) * 100) : 0)}٪ کاربران فعال</div>
         </div>
         <div className="calm-card p-4">
           <div className="text-[12px] text-[#64736C] font-semibold">درخواست تایید هویت</div>
@@ -54,7 +57,7 @@ export const AdminUsersView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
         <div className="calm-card p-4">
           <div className="text-[12px] text-[#8C2D3D] font-semibold">مسدودشده</div>
           <div className="text-2xl font-extrabold text-[#8C2D3D] tabular-nums mt-1">
-            {formatPersianNumber(state.users.filter((u) => u.status === 'suspended').length + 35)}
+            {formatPersianNumber(suspendedUsers)}
           </div>
           <div className="text-[11px] text-[#64736C] mt-0.5">اسپم و تخلف</div>
         </div>
@@ -155,15 +158,16 @@ export const AdminUsersView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
                         {u.verified ? 'حذف تیک آبی' : 'اعطای تیک آبی'}
                       </CalmButton>
                       {u.role !== 'super_admin' && (
-                        <CalmButton
-                          size="sm"
-                          variant="secondary"
-                          onClick={() =>
-                            setUserRole(u.id, u.role === 'moderator' ? 'user' : 'moderator')
-                          }
+                        <select
+                          aria-label={`نقش ${u.name}`}
+                          value={u.role}
+                          onChange={(event) => setUserRole(u.id, event.target.value as UserRole)}
+                          className="calm-input h-8 px-2 text-[11px]"
                         >
-                          {u.role === 'moderator' ? 'تغییر به کاربر' : 'ارتقا به ناظر'}
-                        </CalmButton>
+                          <option value="user">کاربر</option>
+                          <option value="moderator">ناظر محتوا</option>
+                          <option value="contest_admin">مدیر مسابقات</option>
+                        </select>
                       )}
                       {u.role !== 'super_admin' && (
                         <CalmButton

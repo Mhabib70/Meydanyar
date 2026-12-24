@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { ASSETS } from '../../data/seedData';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
+import { formatPersianNumber } from '../../utils/hamnavaLogic';
 import { BrandLogo, CalmButton, FramedAvatar, MediaImage } from '../ui/CalmKit';
 
 export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
-  const { navigate, login, register } = store;
+  const { state, navigate, login, loginWithTotp, loginWithSms, register } = store;
 
   const [mode, setMode] = useState<'login' | 'register'>('register');
   const [fullName, setFullName] = useState('');
@@ -15,13 +16,23 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [totpChallenge, setTotpChallenge] = useState<string | null>(null);
+  const [totpCode, setTotpCode] = useState('');
+  const [smsChallenge, setSmsChallenge] = useState<string | null>(null);
+  const [smsCode, setSmsCode] = useState('');
+  const challengeToken = totpChallenge ?? smsChallenge;
+  const challengeCode = totpChallenge ? totpCode : smsCode;
+  const setChallengeCode = (value: string) => {
+    if (totpChallenge) setTotpCode(value);
+    else setSmsCode(value);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
 
-    if (mode === 'register') {
+    if (mode === 'register' && !challengeToken) {
       const res = await register({
         name: fullName.trim(),
         phone: phone.trim(),
@@ -35,12 +46,34 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
       return;
     }
 
+    if (smsChallenge) {
+      const res = await loginWithSms({ challengeToken: smsChallenge, code: smsCode.trim() });
+      setSubmitting(false);
+      if (res.ok) navigate(res.isAdmin ? 'admin-dashboard' : 'timeline');
+      else setError(res.error || 'کد پیامکی معتبر نیست.');
+      return;
+    }
+
+    if (totpChallenge) {
+      const res = await loginWithTotp({ challengeToken: totpChallenge, code: totpCode.trim() });
+      setSubmitting(false);
+      if (res.ok) navigate(res.isAdmin ? 'admin-dashboard' : 'timeline');
+      else setError(res.error || 'کد احراز هویت دوم معتبر نیست.');
+      return;
+    }
+
     const res = await login({
       identifier: handle.trim(),
       password,
     });
     setSubmitting(false);
-    if (res.ok) {
+    if (res.ok && res.requiresTotp && res.challengeToken) {
+      setTotpChallenge(res.challengeToken);
+      setError('');
+    } else if (res.ok && res.requiresSms && res.challengeToken) {
+      setSmsChallenge(res.challengeToken);
+      setError('');
+    } else if (res.ok) {
       navigate(res.isAdmin ? 'admin-dashboard' : 'timeline');
     } else {
       setError(res.error || 'ورود ناموفق بود.');
@@ -86,6 +119,10 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                 onClick={() => {
                   setMode('register');
                   setError('');
+                  setTotpChallenge(null);
+                  setTotpCode('');
+                  setSmsChallenge(null);
+                  setSmsCode('');
                 }}
                 className={`h-10 rounded-lg text-[13px] font-bold transition-colors cursor-pointer ${
                   mode === 'register' ? 'bg-[#006B47] text-white' : 'text-[#43504A]'
@@ -98,6 +135,10 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                 onClick={() => {
                   setMode('login');
                   setError('');
+                  setTotpChallenge(null);
+                  setTotpCode('');
+                  setSmsChallenge(null);
+                  setSmsCode('');
                 }}
                 className={`h-10 rounded-lg text-[13px] font-bold transition-colors cursor-pointer ${
                   mode === 'login' ? 'bg-[#006B47] text-white' : 'text-[#43504A]'
@@ -167,7 +208,7 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
 
               <div>
                 <label className="block text-[12px] font-semibold text-[#43504A] mb-1.5">
-                  رمز عبور (حداقل ۶ نویسه)
+                  رمز عبور (حداقل ۸ نویسه)
                 </label>
                 <input
                   type="password"
@@ -178,6 +219,29 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                   className="calm-input w-full h-11 px-3.5 text-[13.5px] text-left"
                 />
               </div>
+
+              {challengeToken && (
+                <div className="p-3 rounded-xl border border-[#A8D5BE] bg-[#F2FAF5] space-y-2">
+                  <label className="block text-[12px] font-semibold text-[#43504A]">
+                    {totpChallenge ? 'کد شش‌رقمی اعتبارسنج' : 'کد شش‌رقمی پیامکی'}
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={challengeCode}
+                    onChange={(e) => setChallengeCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="calm-input w-full h-11 px-3.5 text-[13.5px] text-left tabular-nums"
+                  />
+                  <p className="text-[11.5px] text-[#64736C]">
+                    {totpChallenge
+                      ? 'رمز عبور درست است؛ کد برنامه اعتبارسنج خود را وارد کنید.'
+                      : 'رمز عبور درست است؛ کد ارسال‌شده به شماره تلفن خود را وارد کنید.'}
+                  </p>
+                </div>
+              )}
 
               {error && (
                 <div className="p-2.5 rounded-lg bg-[#F9ECEE] border border-[#EBCED3] text-[12px] font-semibold text-[#8C2D3D]">
@@ -194,6 +258,8 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
               >
                 {submitting
                   ? 'در حال ارتباط با سرور...'
+                  : challengeToken
+                  ? 'تأیید کد و ورود'
                   : mode === 'register'
                   ? 'ایجاد حساب در میدان یار'
                   : 'ورود به میدان یار'}
@@ -241,8 +307,8 @@ export const AuthView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                 size="sm"
               />
               <div className="text-[12px]">
-                <div className="font-bold">بیش از ۴۸,۹۲۰ شهروند فعال</div>
-                <div className="text-emerald-100/80">تهران، رشت، اصفهان، مشهد و سراسر ایران</div>
+                <div className="font-bold">{formatPersianNumber(state.users.length)} شهروند ثبت‌شده در میدان‌یار</div>
+                <div className="text-emerald-100/80">{formatPersianNumber(state.groups.length)} گروه و انجمن فعال</div>
               </div>
             </div>
           </div>

@@ -35,14 +35,37 @@ const getNameInitials = (name: string): string => {
 export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const { state, submitContestAnswer, pushToast } = store;
 
-  const activeContest = state.contests.find((c) => c.status === 'active') ?? state.contests[0];
-  const completedContests = state.contests.filter((c) => c.status === 'completed');
+  const activeContests = state.contests.filter((contest) => contest.status === 'active');
+  const scheduledContests = state.contests.filter((contest) => contest.status === 'scheduled');
+  const selectableContests = [...activeContests, ...scheduledContests];
+  const [selectedContestId, setSelectedContestId] = useState('');
+  const activeContest = selectableContests.find((contest) => contest.id === selectedContestId) ?? selectableContests[0] ?? state.contests[0];
+  const completedContests = state.contests.filter((contest) => contest.status === 'completed');
+  const correctAnswers = state.contests.reduce(
+    (total, contest) => total + contest.entries.filter((entry) => entry.userId === state.currentUser.id && entry.isCorrect === true).length,
+    0
+  );
 
   const [tab, setTab] = useState<'active' | 'results'>('active');
-  const [questionTab, setQuestionTab] = useState<'mcq' | 'descriptive'>('mcq');
   const [selectedOption, setSelectedOption] = useState<string>('');
   const [descriptiveText, setDescriptiveText] = useState<string>('');
   const [localError, setLocalError] = useState<string>('');
+  const [drawVerification, setDrawVerification] = useState<Record<string, boolean | null>>({});
+
+  const verifyDraw = async (contestId: string) => {
+    try {
+      const response = await fetch(`/api/contests/${contestId}/draw-verification`);
+      const result = await response.json() as { available?: boolean; verified?: boolean };
+      if (!response.ok || !result.available) {
+        pushToast('اثبات قرعه‌کشی هنوز عمومی نشده است.', 'info');
+        return;
+      }
+      setDrawVerification((previous) => ({ ...previous, [contestId]: Boolean(result.verified) }));
+      pushToast(result.verified ? 'اثبات قرعه‌کشی معتبر است.' : 'اثبات قرعه‌کشی معتبر نیست.', result.verified ? 'success' : 'error');
+    } catch {
+      pushToast('بررسی اثبات قرعه‌کشی انجام نشد.', 'error');
+    }
+  };
 
   if (!activeContest) return null;
 
@@ -51,7 +74,11 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError('');
-    if (questionTab === 'mcq') {
+    if (activeContest.status !== 'active') {
+      setLocalError('این مسابقه در حال اجرا نیست.');
+      return;
+    }
+    if (activeContest.questionType === 'mcq') {
       if (!selectedOption) {
         setLocalError('لطفاً یکی از گزینه‌ها را انتخاب کنید.');
         return;
@@ -103,12 +130,12 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
               </div>
               <div>
                 <div className="text-[11px] text-[#64736C]">پاسخ‌های درست</div>
-                <div className="text-[15px] font-extrabold text-[#006B47] tabular-nums">۶ مورد</div>
+                <div className="text-[15px] font-extrabold text-[#006B47] tabular-nums">{formatPersianNumber(correctAnswers)} مورد</div>
               </div>
             </div>
             <div className="mt-3 p-3 rounded-xl bg-[#F4F8F6] border border-[#DEE7E1]">
               <div className="text-[11.5px] font-bold text-[#005437]">مسابقه بعدی این هفته</div>
-              <div className="text-[11px] text-[#43504A] mt-0.5">پنج‌شنبه • ساعت ۲۱:۰۰ (سوال تشریحی)</div>
+              <div className="text-[11px] text-[#43504A] mt-0.5">{activeContest.scheduleLabel}</div>
             </div>
           </div>
         </section>
@@ -184,7 +211,7 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                 : 'bg-white text-[#43504A]'
             }`}
           >
-            مسابقه فعال (در حال اجرا)
+            مسابقات جاری و زمان‌بندی‌شده
           </button>
           <button
             role="tab"
@@ -202,13 +229,26 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
         </div>
 
         {tab === 'active' ? (
+          selectableContests.length === 0 ? (
+            <section className="calm-card p-6 text-center space-y-3">
+              <h2 className="text-[16px] font-extrabold text-[#111815]">هیچ مسابقه فعالی در حال اجرا نیست</h2>
+              <p className="text-[12.5px] text-[#64736C]">می‌توانید نتایج دوره‌های گذشته و برندگان را ببینید.</p>
+              <CalmButton variant="primary" size="sm" onClick={() => setTab('results')}>
+                مشاهده نتایج دوره‌ها
+              </CalmButton>
+            </section>
+          ) : (
           <>
             {/* Live Stats Card */}
             <section className="calm-card p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
                   <CalmBadge tone={activeContest.status === 'active' ? 'emerald' : 'neutral'}>
-                    {activeContest.status === 'active' ? 'در حال برگزاری • آنلاین' : 'پایان‌یافته'}
+                    {activeContest.status === 'active'
+                      ? 'در حال برگزاری • آنلاین'
+                      : activeContest.status === 'scheduled'
+                      ? 'زمان‌بندی‌شده'
+                      : 'پایان‌یافته'}
                   </CalmBadge>
                   <CalmBadge tone="neutral">
                     دوره {toPersianDigits(activeContest.cycleNumber)} ویژه شب همبستگی
@@ -315,32 +355,25 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
             <form onSubmit={handleSubmit} className="calm-card p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-[15.5px] font-extrabold text-[#111815]">سوال مسابقه این هفته</h2>
-                <div className="grid grid-cols-2 p-1 bg-[#F1F5F2] border border-[#DEE5E0] rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuestionTab('mcq');
+                {selectableContests.length > 0 && (
+                  <select
+                    value={activeContest.id}
+                    onChange={(event) => {
+                      setSelectedContestId(event.target.value);
+                      setSelectedOption('');
+                      setDescriptiveText('');
                       setLocalError('');
                     }}
-                    className={`px-3 py-1 rounded-md text-[12px] font-bold cursor-pointer ${
-                      questionTab === 'mcq' ? 'bg-white text-[#005437] shadow-xs' : 'text-[#43504A]'
-                    }`}
+                    aria-label="انتخاب مسابقه"
+                    className="calm-input h-9 px-3 text-[12px] font-semibold"
                   >
-                    چهارگزینه‌ای
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuestionTab('descriptive');
-                      setLocalError('');
-                    }}
-                    className={`px-3 py-1 rounded-md text-[12px] font-bold cursor-pointer ${
-                      questionTab === 'descriptive' ? 'bg-white text-[#005437] shadow-xs' : 'text-[#43504A]'
-                    }`}
-                  >
-                    تشریحی
-                  </button>
-                </div>
+                    {selectableContests.map((contest) => (
+                      <option key={contest.id} value={contest.id}>
+                        دوره {toPersianDigits(contest.cycleNumber)} • {contest.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="overflow-hidden rounded-xl border border-[#DEE5E0]">
@@ -350,13 +383,11 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                   className="w-full h-48 sm:h-56 object-cover"
                 />
                 <div className="p-4 bg-[#EEF4F0] text-[14px] sm:text-[15px] font-bold text-[#111815] leading-relaxed">
-                  {questionTab === 'mcq'
-                    ? activeContest.questionText
-                    : 'به روایت خودتان، زیباترین جلوه همبستگی و اهتزاز پرچم سه‌رنگ ایران در تجمعات شبانه شهرتان را بنویسید.'}
+                  {activeContest.questionText}
                 </div>
               </div>
 
-              {activeContest.userSubmitted && questionTab === 'mcq' ? (
+              {activeContest.userSubmitted ? (
                 <div className="p-4 rounded-xl bg-[#EBF6F0] border border-[#A8D5BE] space-y-2">
                   <div className="flex items-center gap-2 text-[14px] font-extrabold text-[#005437]">
                     <CheckCircle2 className="w-5 h-5" />
@@ -372,7 +403,7 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                     نتیجه نهایی و اسامی برندگان پس از اتمام شمارش معکوس در تب «نتایج و برندگان» اعلام می‌شود.
                   </p>
                 </div>
-              ) : questionTab === 'mcq' ? (
+              ) : activeContest.questionType === 'mcq' ? (
                 <div className="space-y-2.5">
                   {activeContest.options.map((opt) => {
                     const selected = selectedOption === opt.id;
@@ -427,22 +458,28 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                 </div>
               )}
 
-              {!(activeContest.userSubmitted && questionTab === 'mcq') && (
+              {!(activeContest.userSubmitted) && (
                 <div className="flex items-center justify-between gap-3 flex-wrap pt-2">
                   <span className="text-[11.5px] text-[#64736C]">
                     پس از ثبت پاسخ، امکان تغییر گزینه تا پایان مسابقه وجود ندارد.
                   </span>
-                  <CalmButton type="submit" variant="primary" size="lg">
+                  <CalmButton type="submit" variant="primary" size="lg" disabled={activeContest.status !== 'active'}>
                     ثبت نهایی پاسخ در قرعه‌کشی
                   </CalmButton>
                 </div>
               )}
             </form>
           </>
+          )
         ) : (
           /* Results & Past Winners Tab */
           <section className="space-y-4">
-            {completedContests.map((cc) => {
+            {completedContests.length === 0 ? (
+              <div className="calm-card p-6 text-center text-[13px] text-[#64736C]">
+                هنوز نتیجه‌ای برای نمایش وجود ندارد.
+              </div>
+            ) : (
+            completedContests.map((cc) => {
               const correctOpt = cc.options.find((o) => o.id === cc.correctOptionId);
               return (
                 <article key={cc.id} className="calm-card p-5 space-y-4">
@@ -467,9 +504,22 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                   )}
 
                   <div>
-                    <h4 className="text-[13px] font-bold text-[#111815] mb-2.5">
-                      برندگان تاییدشده قرعه‌کشی
-                    </h4>
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <h4 className="text-[13px] font-bold text-[#111815]">
+                        برندگان تاییدشده قرعه‌کشی
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => void verifyDraw(cc.id)}
+                        className="text-[11px] font-semibold text-[#006B47] hover:underline cursor-pointer"
+                      >
+                        {drawVerification[cc.id] === true
+                          ? 'اثبات معتبر ✓'
+                          : drawVerification[cc.id] === false
+                          ? 'بازبینی اثبات'
+                          : 'راستی‌آزمایی قرعه‌کشی'}
+                      </button>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {cc.winners.map((w) => (
                         <div
@@ -499,7 +549,8 @@ export const ContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                   </div>
                 </article>
               );
-            })}
+            })
+            )}
           </section>
         )}
       </div>

@@ -101,6 +101,7 @@ export interface PostItem {
   imageAlt?: string;
   editedAt?: string;
   audience: 'public' | 'followers' | 'group';
+  groupId?: string;
   pinnedInProfile?: boolean;
   pinnedInExplore?: boolean;
   reported?: boolean;
@@ -138,6 +139,7 @@ export interface ChatMessage {
 
 export interface Conversation {
   id: string;
+  userIds: string[];
   participantName: string;
   participantHandle: string;
   participantAvatarUrl?: string;
@@ -154,7 +156,9 @@ export interface Conversation {
 
 export interface NotificationItem {
   id: string;
+  userId: string;
   type: 'follow' | 'comment' | 'mention' | 'like' | 'event' | 'invite' | 'contest';
+  actorUserId?: string;
   actorName: string;
   actorAvatarUrl?: string;
   actorInitials: string;
@@ -172,6 +176,8 @@ export interface NotificationItem {
 
 export interface FriendRequest {
   id: string;
+  fromUserId: string;
+  toUserId: string;
   name: string;
   handle: string;
   bio: string;
@@ -183,6 +189,7 @@ export interface FriendRequest {
 
 export interface CommunityGroup {
   id: string;
+  memberIds: string[];
   name: string;
   description: string;
   city: string;
@@ -242,8 +249,16 @@ export interface ContestItem {
   oneEntryPerUser: boolean;
   status: 'active' | 'scheduled' | 'completed';
   remainingSeconds: number;
+  startsAt?: number;
   endsAt?: number;
   drawSeed?: string;
+  drawSeedHash?: string;
+  drawProof?: {
+    algorithm: 'sha256-seed-entry-v1';
+    seedHash: string;
+    entries: { id: string; commitment: string }[];
+    winnerEntryIds: string[];
+  };
   scheduleLabel: string;
   prizeCount: number;
   prizeAmountLabel: string;
@@ -253,6 +268,7 @@ export interface ContestItem {
   wrongCount: number;
   winners: {
     id: string;
+    entryId?: string;
     name: string;
     city: string;
     prize: string;
@@ -273,6 +289,7 @@ export interface PostDraft {
   city: string;
   imageUrls: string[];
   audience: 'public' | 'followers' | 'group';
+  groupId?: string;
   savedAt: string;
 }
 
@@ -281,6 +298,7 @@ export interface ModerationCase {
   caseCode: string;
   title: string;
   postId: string;
+  commentId?: string;
   postTitle: string;
   postAuthor: string;
   postImageUrl: string;
@@ -304,6 +322,8 @@ export interface ModerationCase {
 
 export interface GroupReport {
   id: string;
+  groupId?: string;
+  senderUserId?: string;
   groupName: string;
   summary: string;
   senderHandle: string;
@@ -313,6 +333,7 @@ export interface GroupReport {
 
 export interface VerificationRequest {
   id: string;
+  userId: string;
   name: string;
   roleLabel: string;
   statsLabel: string;
@@ -330,7 +351,6 @@ export interface AuditLogItem {
 export interface SystemSettings {
   openRegistration: boolean;
   autoSpamFilter: boolean;
-  adminTwoFactor: boolean;
   maintenanceMode: boolean;
   lastBackupAt: string;
   cacheSizeMb: number;
@@ -340,15 +360,13 @@ export interface SystemSettings {
 export interface UserPrivacySettings {
   privateAccount: boolean;
   showOnlineStatus: boolean;
-  smsTwoFactor: boolean;
-  allowMentions: boolean;
   browserNotifications: boolean;
   directMentionAlerts: boolean;
-  weeklyDigest: boolean;
 }
 
 export interface ActiveSession {
   id: string;
+  userId: string;
   device: string;
   location: string;
   lastActive: string;

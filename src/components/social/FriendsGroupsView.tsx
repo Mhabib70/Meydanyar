@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Bell, BellRing, Calendar, MessageSquare, Plus, Search, X } from 'lucide-react';
+import { Calendar, MessageSquare, Plus, Search, X } from 'lucide-react';
 import { ASSETS } from '../../data/seedData';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
 import { formatPersianNumber } from '../../utils/hamnavaLogic';
@@ -14,8 +14,6 @@ export const FriendsGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
   const {
     state,
     navigate,
-    remindedEventIds,
-    toggleEventReminder,
     respondFriendRequest,
     toggleGroupMembership,
     createGroup,
@@ -301,7 +299,7 @@ export const FriendsGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
           </div>
         </section>
 
-        {/* Upcoming Events with Reminder Toggle */}
+        {/* Upcoming Events */}
         {state.events.length > 0 && (
           <section className="calm-card p-4 space-y-3">
             <div className="flex items-center gap-2">
@@ -310,7 +308,6 @@ export const FriendsGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
             </div>
             <div className="space-y-2.5">
               {state.events.slice(0, 4).map((ev) => {
-                const reminded = remindedEventIds.includes(ev.id);
                 return (
                   <div key={ev.id} className="p-2.5 rounded-xl bg-[#F4F7F5] border border-[#E2EAE4] space-y-2">
                     <div>
@@ -319,15 +316,6 @@ export const FriendsGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
                         {ev.city} • {ev.timeLabel}
                       </div>
                     </div>
-                    <CalmButton
-                      variant={reminded ? 'soft' : 'secondary'}
-                      size="sm"
-                      className="w-full min-h-[30px] text-[11px]"
-                      onClick={() => toggleEventReminder(ev.id, ev.title)}
-                    >
-                      {reminded ? <BellRing className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
-                      <span>{reminded ? 'یادآور فعال است' : 'فعال‌سازی یادآور'}</span>
-                    </CalmButton>
                   </div>
                 );
               })}

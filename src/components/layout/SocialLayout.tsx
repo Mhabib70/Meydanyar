@@ -212,7 +212,7 @@ export const SocialLayout: React.FC<SocialLayoutProps> = ({ store, children }) =
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {state.isAuthenticated && (state.isAdmin || state.currentUser.phone === '09105912852' || state.currentUser.role === 'super_admin' || state.currentUser.role === 'moderator') && (
+            {state.isAuthenticated && state.isAdmin && state.currentUser.role === 'super_admin' && (
               <CalmButton
                 variant="soft"
                 size="sm"
@@ -295,6 +295,7 @@ export const SocialLayout: React.FC<SocialLayoutProps> = ({ store, children }) =
                   value={globalSearch}
                   onChange={(e) => setGlobalSearch(e.target.value)}
                   placeholder="جستجوی موضوعات و هشتگ‌ها..."
+                  aria-label="جستجوی موضوعات و هشتگ‌ها"
                   className="calm-input w-full h-9 pr-9 pl-3 text-[13px]"
                 />
               </div>

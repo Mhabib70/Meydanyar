@@ -8,8 +8,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { ASSETS, HOURLY_CONTEST_CHART } from '../../data/seedData';
+import { ASSETS } from '../../data/seedData';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
+import type { ContestItem } from '../../types/hamnava';
 import {
   evaluateContestStats,
   formatPersianNumber,
@@ -18,20 +19,37 @@ import {
 import { AdminLayout } from '../layout/AdminLayout';
 import { CalmBadge, CalmButton, CalmSwitch } from '../ui/CalmKit';
 
+const toDateTimeInput = (timestamp?: number): string => {
+  if (!timestamp) return '';
+  const date = new Date(timestamp);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
+const fromDateTimeInput = (value: string): string | undefined => {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+};
+
 export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
   const {
     state,
     toggleContestFlag,
     runLotteryDraw,
     createContest,
+    updateContest,
     gradeDescriptiveEntry,
     pushToast,
   } = store;
 
   const activeContest = state.contests.find((c) => c.status === 'active') ?? state.contests[0];
-  const scheduledDescriptive = state.contests.find((c) => c.questionType === 'descriptive');
+  const scheduledDescriptive = state.contests.find(
+    (contest) => contest.questionType === 'descriptive' && contest.entries.some((entry) => entry.isCorrect === null)
+  );
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingContestId, setEditingContestId] = useState<string | null>(null);
+  const [detailsContestId, setDetailsContestId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [questionText, setQuestionText] = useState('');
   const [qType, setQType] = useState<'mcq' | 'descriptive'>('mcq');
@@ -42,6 +60,8 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
   const [opt3, setOpt3] = useState('گزینه سوم');
   const [opt4, setOpt4] = useState('گزینه چهارم');
   const [correctIdx, setCorrectIdx] = useState(0);
+  const [startsAt, setStartsAt] = useState('');
+  const [endsAt, setEndsAt] = useState('');
 
   if (!activeContest) return null;
 
@@ -50,6 +70,57 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
     1,
     activeContest.options.reduce((s, o) => s + o.count, 0)
   );
+  const pendingResponses = activeContest.entries.filter((entry) => entry.isCorrect === null).length;
+  const responseBars = [
+    { label: 'پاسخ درست', value: activeContest.correctCount, color: 'bg-[#006B47]' },
+    { label: 'پاسخ نادرست', value: activeContest.wrongCount, color: 'bg-[#A86A75]' },
+    { label: 'در انتظار داوری', value: pendingResponses, color: 'bg-[#8A5A10]' },
+  ];
+  const maxResponse = Math.max(1, ...responseBars.map((bar) => bar.value));
+
+  const detailsContest = detailsContestId
+    ? state.contests.find((contest) => contest.id === detailsContestId)
+    : undefined;
+  const eligibleEntries = activeContest.entries.filter((entry) => entry.isCorrect === true).length;
+  const hasPendingEntries = activeContest.entries.some((entry) => entry.isCorrect === null);
+  const canDrawActive = activeContest.status === 'active' && eligibleEntries > 0 && !hasPendingEntries;
+  const detailsEligibleEntries = detailsContest?.entries.filter((entry) => entry.isCorrect === true).length ?? 0;
+  const detailsHasPendingEntries = detailsContest?.entries.some((entry) => entry.isCorrect === null) ?? false;
+  const canDrawDetails = detailsContest?.status === 'active' && detailsEligibleEntries > 0 && !detailsHasPendingEntries;
+
+  const openCreate = () => {
+    setEditingContestId(null);
+    setTitle('');
+    setQuestionText('');
+    setQType('mcq');
+    setPrizeCount(5);
+    setPrizeAmount('۲,۰۰۰,۰۰۰ تومان');
+    setOpt1('گزینه اول');
+    setOpt2('گزینه دوم');
+    setOpt3('گزینه سوم');
+    setOpt4('گزینه چهارم');
+    setCorrectIdx(0);
+    setStartsAt('');
+    setEndsAt('');
+    setCreateOpen(true);
+  };
+
+  const openEdit = (contest: ContestItem) => {
+    setEditingContestId(contest.id);
+    setTitle(contest.title);
+    setQuestionText(contest.questionText);
+    setQType(contest.questionType);
+    setPrizeCount(contest.prizeCount);
+    setPrizeAmount(contest.prizeAmountLabel);
+    setOpt1(contest.options[0]?.text ?? 'گزینه اول');
+    setOpt2(contest.options[1]?.text ?? 'گزینه دوم');
+    setOpt3(contest.options[2]?.text ?? 'گزینه سوم');
+    setOpt4(contest.options[3]?.text ?? 'گزینه چهارم');
+    setCorrectIdx(Math.max(0, contest.options.findIndex((option) => option.id === contest.correctOptionId)));
+    setStartsAt(toDateTimeInput(contest.startsAt));
+    setEndsAt(toDateTimeInput(contest.endsAt));
+    setCreateOpen(true);
+  };
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,18 +128,23 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
       pushToast('عنوان و متن سوال را وارد کنید.', 'error');
       return;
     }
-    createContest({
+    const payload = {
       title,
       questionText,
       questionType: qType,
       prizeCount,
       prizeAmountLabel: prizeAmount,
-      options: [opt1, opt2, opt3, opt4],
+      options: qType === 'mcq' ? [opt1, opt2, opt3, opt4] : [],
       correctIndex: correctIdx,
       imageUrl: ASSETS.rashtSquare,
-    });
+      startsAt: fromDateTimeInput(startsAt),
+      endsAt: fromDateTimeInput(endsAt),
+    };
+    if (editingContestId) updateContest(editingContestId, payload);
+    else createContest(payload);
     setTitle('');
     setQuestionText('');
+    setEditingContestId(null);
     setCreateOpen(false);
   };
 
@@ -78,7 +154,7 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
       title="مدیریت قرعه‌کشی و مسابقات"
       subtitle="آمار محرمانه گزینه‌ها، قفل امنیتی کلید پاسخ و موتور انتخاب تصادفی برندگان"
       headerRight={
-        <CalmButton variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+        <CalmButton variant="primary" size="sm" onClick={openCreate}>
           <Plus className="w-4 h-4" />
           <span>ایجاد مسابقه جدید</span>
         </CalmButton>
@@ -91,7 +167,7 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
           <div className="text-2xl font-extrabold tabular-nums mt-1">
             {formatPersianNumber(activeContest.participantsCount)}
           </div>
-          <div className="text-[11px] font-semibold text-[#006B47] mt-0.5">۱۸٪+ نسبت به دوره ۲۳</div>
+          <div className="text-[11px] font-semibold text-[#006B47] mt-0.5">داده زنده سامانه</div>
         </div>
         <div className="calm-card p-4 border-[#BBDCCB]">
           <div className="text-[12px] text-[#005437] font-semibold flex items-center gap-1">
@@ -134,40 +210,27 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
           <div className="flex items-start justify-between gap-2 mb-5">
             <div>
               <h2 className="text-[15.5px] font-extrabold text-[#111815]">
-                روند مشارکت ساعتی (آنلاین)
+                وضعیت پاسخ‌های این دوره
               </h2>
               <p className="text-[12px] text-[#64736C]">
-                مقایسه پاسخ‌های درست (سبز) و نادرست (زرشکی) در ۶ ساعت اخیر
+                شمارش زنده پاسخ‌های درست، نادرست و در انتظار داوری
               </p>
             </div>
-            <CalmBadge tone="emerald">به‌روزرسانی زنده</CalmBadge>
+            <CalmBadge tone="emerald">داده زنده سرور</CalmBadge>
           </div>
           <div className="flex-1 flex items-end justify-between gap-3 h-48 pt-3 pb-2 border-b border-[#EDF2EE]">
-            {HOURLY_CONTEST_CHART.map((bar) => {
-              const total = bar.correct + bar.wrong;
-              const heightPct = Math.min(100, Math.round((total / 330) * 100));
-              const correctH = Math.round((bar.correct / total) * 100);
-              return (
-                <div key={bar.hour} className="flex-1 flex flex-col items-center justify-end h-full gap-2">
+            {responseBars.map((bar) => (
+              <div key={bar.label} className="flex-1 flex flex-col items-center justify-end h-full gap-2">
+                <div className="text-[11px] font-bold tabular-nums text-[#005437]">{formatPersianNumber(bar.value)}</div>
+                <div className="w-full max-w-[36px] bg-[#EEF3F0] rounded-t-md flex items-end h-full overflow-hidden">
                   <div
-                    style={{ height: `${heightPct}%` }}
-                    className="w-full max-w-[36px] rounded-t-md overflow-hidden flex flex-col justify-end"
-                  >
-                    <div
-                      style={{ height: `${100 - correctH}%` }}
-                      className="w-full bg-[#A86A75]"
-                    />
-                    <div
-                      style={{ height: `${correctH}%` }}
-                      className="w-full bg-[#006B47]"
-                    />
-                  </div>
-                  <span className="text-[11px] font-semibold text-[#64736C] tabular-nums">
-                    {bar.hour}
-                  </span>
+                    style={{ height: `${Math.max(4, (bar.value / maxResponse) * 100)}%` }}
+                    className={`w-full rounded-t-md ${bar.color}`}
+                  />
                 </div>
-              );
-            })}
+                <span className="text-[11px] font-semibold text-[#64736C] text-center">{bar.label}</span>
+              </div>
+            ))}
           </div>
           <div className="mt-3 flex items-center gap-5 text-[12px] font-semibold">
             <span className="inline-flex items-center gap-1.5 text-[#005437]">
@@ -234,18 +297,30 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
                 label="انتشار خودکار اسامی برندگان"
               />
             </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[12.5px] font-semibold">یک ورود برای هر کاربر</span>
+              <CalmSwitch
+                checked={activeContest.oneEntryPerUser}
+                onChange={() => toggleContestFlag(activeContest.id, 'oneEntryPerUser')}
+                label="یک ورود برای هر کاربر"
+              />
+            </div>
             <CalmButton
               variant="primary"
               size="md"
               className="w-full mt-2"
-              disabled={activeContest.status === 'completed'}
+              disabled={!canDrawActive}
               onClick={() => runLotteryDraw(activeContest.id)}
             >
               <Shuffle className="w-4 h-4" />
               <span>
                 {activeContest.status === 'completed'
                   ? 'قرعه‌کشی این دوره انجام شد'
-                  : 'اجرای قرعه‌کشی تصادفی و انتشار برندگان'}
+                  : hasPendingEntries
+                    ? 'ابتدا پاسخ‌های تشریحی را داوری کنید'
+                    : eligibleEntries === 0
+                      ? 'پاسخ صحیح کافی برای قرعه‌کشی نیست'
+                      : 'اجرای قرعه‌کشی تصادفی و انتشار برندگان'}
               </span>
             </CalmButton>
           </div>
@@ -287,7 +362,7 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
           <h2 className="text-[15.5px] font-extrabold text-[#111815]">
             فهرست مسابقات هفتگی (۱ تا ۲ بار در هفته)
           </h2>
-          <CalmButton variant="soft" size="sm" onClick={() => setCreateOpen(true)}>
+          <CalmButton variant="soft" size="sm" onClick={openCreate}>
             + افزودن دوره جدید
           </CalmButton>
         </div>
@@ -345,19 +420,16 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
                     </CalmBadge>
                   </td>
                   <td className="py-3 px-2 text-left">
-                    {c.status === 'active' ? (
-                      <CalmButton size="sm" variant="primary" onClick={() => runLotteryDraw(c.id)}>
-                        مدیریت و قرعه‌کشی
+                    <div className="flex items-center justify-end gap-2">
+                      <CalmButton size="sm" variant="secondary" onClick={() => setDetailsContestId(c.id)}>
+                        مشاهده دوره
                       </CalmButton>
-                    ) : (
-                      <CalmButton
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => pushToast(`جزئیات دوره ${toPersianDigits(c.cycleNumber)} نمایش داده شد.`, 'info')}
-                      >
-                        {c.status === 'completed' ? 'مشاهده برندگان' : 'ویرایش سوال'}
-                      </CalmButton>
-                    )}
+                      {c.status === 'scheduled' && (
+                        <CalmButton size="sm" variant="primary" onClick={() => openEdit(c)}>
+                          ویرایش سوال
+                        </CalmButton>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -372,7 +444,7 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
           <h2 className="text-[15px] font-extrabold text-[#111815]">
             داوری پاسخ‌های تشریحی (دوره {toPersianDigits(scheduledDescriptive.cycleNumber)})
           </h2>
-          {scheduledDescriptive.entries.map((en) => (
+          {scheduledDescriptive.entries.filter((entry) => entry.isCorrect === null).map((en) => (
             <div
               key={en.id}
               className="p-3.5 rounded-xl bg-[#F7FAF8] border border-[#DEE5E0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -404,6 +476,84 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
         </section>
       )}
 
+      {detailsContest && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setDetailsContestId(null)}
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="calm-card w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[16px] font-extrabold">دوره {toPersianDigits(detailsContest.cycleNumber)} • {detailsContest.title}</h3>
+                <p className="text-[12px] text-[#64736C] mt-1">{detailsContest.questionText}</p>
+              </div>
+              <button type="button" onClick={() => setDetailsContestId(null)} aria-label="بستن" className="p-1 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap text-[12px]">
+              <CalmBadge tone={detailsContest.status === 'active' ? 'emerald' : 'neutral'}>
+                {detailsContest.status === 'active' ? 'در حال اجرا' : detailsContest.status === 'scheduled' ? 'زمان‌بندی‌شده' : 'پایان‌یافته'}
+              </CalmBadge>
+              <span className="text-[#64736C]">{formatPersianNumber(detailsContest.participantsCount)} شرکت‌کننده</span>
+              <span className="text-[#64736C]">{formatPersianNumber(detailsContest.entries.length)} پاسخ ثبت‌شده</span>
+            </div>
+            {detailsContest.winners.length > 0 && (
+              <section className="space-y-2">
+                <h4 className="text-[14px] font-extrabold text-[#005437]">برندگان</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {detailsContest.winners.map((winner) => (
+                    <div key={winner.id} className="p-3 rounded-xl bg-[#EFF8F3] border border-[#A8D5BE]">
+                      <div className="text-[13px] font-bold">{winner.name}</div>
+                      <div className="text-[11px] text-[#64736C]">{winner.city} • {winner.trackingCode}</div>
+                    </div>
+                  ))}
+                </div>
+                {detailsContest.drawSeed && <code dir="ltr" className="text-[11px]">Seed: {detailsContest.drawSeed}</code>}
+              </section>
+            )}
+            {detailsContest.entries.length > 0 && (
+              <section className="space-y-2">
+                <h4 className="text-[14px] font-extrabold">پاسخ‌های ثبت‌شده</h4>
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {detailsContest.entries.slice(0, 10).map((entry) => (
+                    <div key={entry.id} className="p-3 rounded-xl bg-[#F7FAF8] border border-[#DEE5E0] text-[12px]">
+                      <div className="font-bold">{entry.userName} • {entry.userCity}</div>
+                      <div className="text-[#64736C] mt-1">{entry.descriptiveAnswer || entry.selectedOptionId || '—'}</div>
+                      <div className="text-[11px] text-[#006B47] mt-1">{entry.trackingCode}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EDF2EE]">
+              <CalmButton type="button" variant="secondary" onClick={() => setDetailsContestId(null)}>
+                بستن
+              </CalmButton>
+              {detailsContest.status === 'active' && (
+                <CalmButton
+                  type="button"
+                  variant="primary"
+                  disabled={!canDrawDetails}
+                  onClick={() => {
+                    runLotteryDraw(detailsContest.id);
+                    setDetailsContestId(null);
+                  }}
+                >
+                  <Shuffle className="w-4 h-4" />
+                  <span>{canDrawDetails ? 'اجرای قرعه‌کشی' : 'قرعه‌کشی در دسترس نیست'}</span>
+                </CalmButton>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Create Contest Modal */}
       {createOpen && (
         <div
@@ -418,7 +568,7 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
             className="calm-card w-full max-w-lg p-5 space-y-3.5 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-[16px] font-extrabold">طراحی و زمان‌بندی مسابقه جدید</h3>
+              <h3 className="text-[16px] font-extrabold">{editingContestId ? 'ویرایش مسابقه' : 'ایجاد و فعال‌سازی مسابقه جدید'}</h3>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
@@ -468,6 +618,26 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
                 aria-label="مبلغ جایزه"
               />
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="text-[11.5px] font-semibold text-[#43504A]">
+                شروع (خالی = بلافاصله)
+                <input
+                  type="datetime-local"
+                  value={startsAt}
+                  onChange={(event) => setStartsAt(event.target.value)}
+                  className="calm-input w-full h-10 px-3 mt-1 text-[12px]"
+                />
+              </label>
+              <label className="text-[11.5px] font-semibold text-[#43504A]">
+                پایان
+                <input
+                  type="datetime-local"
+                  value={endsAt}
+                  onChange={(event) => setEndsAt(event.target.value)}
+                  className="calm-input w-full h-10 px-3 mt-1 text-[12px]"
+                />
+              </label>
+            </div>
             {qType === 'mcq' && (
               <div className="space-y-2">
                 {[
@@ -502,7 +672,7 @@ export const AdminContestsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
                 انصراف
               </CalmButton>
               <CalmButton type="submit" variant="primary">
-                ذخیره و زمان‌بندی مسابقه
+                {editingContestId ? 'ذخیره تغییرات' : 'ایجاد و فعال‌سازی مسابقه'}
               </CalmButton>
             </div>
           </form>

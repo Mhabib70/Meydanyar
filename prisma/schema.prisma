@@ -1,0 +1,150 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model AppState {
+  id        Int      @id @default(1)
+  data      Json
+  updatedAt DateTime @updatedAt
+}
+
+model UserRecord {
+  id      String @id
+  payload Json
+}
+
+model PostRecord {
+  id       String @id
+  authorId String
+  payload  Json
+
+  @@index([authorId])
+}
+
+model CommentRecord {
+  id       String @id
+  postId   String
+  authorId String
+  payload  Json
+
+  @@index([postId])
+  @@index([authorId])
+}
+
+model ConversationRecord {
+  id      String @id
+  payload Json
+}
+
+model NotificationRecord {
+  id     String @id
+  userId String
+  payload Json
+
+  @@index([userId])
+}
+
+model FriendRequestRecord {
+  id        String @id
+  fromUserId String
+  toUserId   String
+  payload    Json
+
+  @@index([toUserId])
+}
+
+model GroupRecord {
+  id      String @id
+  payload Json
+}
+
+model EventRecord {
+  id      String @id
+  payload Json
+}
+
+model ContestRecord {
+  id      String @id
+  payload Json
+}
+
+model ModerationCaseRecord {
+  id      String @id
+  payload Json
+}
+
+model GroupReportRecord {
+  id      String @id
+  payload Json
+}
+
+model VerificationRequestRecord {
+  id     String @id
+  userId String
+  payload Json
+
+  @@index([userId])
+}
+
+model AuditLogRecord {
+  id      String @id
+  payload Json
+}
+
+model CredentialRecord {
+  key          String @id
+  userId       String
+  passwordHash String
+
+  @@index([userId])
+}
+
+model AuthSessionRecord {
+  tokenHash String @id
+  userId    String
+  payload   Json
+
+  @@index([userId])
+}
+
+model TotpRecord {
+  userId  String @id
+  secret  String
+  enabled Boolean
+}
+
+model AuthChallengeRecord {
+  tokenHash String @id
+  userId    String
+  payload   Json
+
+  @@index([userId])
+}
+
+model PushSubscriptionRecord {
+  id        String @id
+  userId    String
+  endpoint  String
+  payload   Json
+
+  @@unique([userId, endpoint])
+  @@index([userId])
+}
+
+model KeyValueRecord {
+  scope   String
+  key     String
+  payload Json
+
+  @@id([scope, key])
+}
+
+model MetadataRecord {
+  key     String @id
+  payload Json
+}

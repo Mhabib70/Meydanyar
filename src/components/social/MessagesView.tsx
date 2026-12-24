@@ -5,13 +5,11 @@ import {
   Image as ImageIcon,
   Info,
   PenSquare,
-  Phone,
   Search,
   Send,
   Upload,
   X,
 } from 'lucide-react';
-import { ASSETS } from '../../data/seedData';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
 import { toPersianDigits } from '../../utils/hamnavaLogic';
 import {
@@ -32,7 +30,6 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
     uploadImageFile,
     navigate,
     setLightboxImage,
-    pushToast,
   } = store;
 
   const [filter, setFilter] = useState<'all' | 'unread' | 'groups'>('all');
@@ -52,7 +49,8 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
       if (filter === 'unread' && c.unreadCount === 0) return false;
       if (filter === 'groups' && !c.isGroup) return false;
       if (!q) return true;
-      return c.participantName.toLowerCase().includes(q);
+      return [c.participantName, c.participantHandle, ...c.messages.map((message) => message.text)]
+        .some((value) => value.toLowerCase().includes(q));
     });
   }, [state.conversations, filter, search]);
 
@@ -77,11 +75,11 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
       );
   }, [state.users, state.currentUser.id, userSearch]);
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConv || !draft.trim()) return;
-    sendMessage(activeConv.id, draft);
-    setDraft('');
+    const result = await sendMessage(activeConv.id, draft);
+    if (result.ok) setDraft('');
   };
 
   const handleSelectConv = (id: string) => {
@@ -109,9 +107,11 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
     setUploading(false);
     e.target.value = '';
     if (url) {
-      await sendMessage(activeConv.id, draft.trim() || 'تصویر ارسال‌شده', url);
-      setDraft('');
-      setAttachOpen(false);
+      const result = await sendMessage(activeConv.id, draft.trim() || 'تصویر ارسال‌شده', url);
+      if (result.ok) {
+        setDraft('');
+        setAttachOpen(false);
+      }
     }
   };
 
@@ -297,14 +297,6 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => pushToast('تماس صوتی رمزگذاری‌شده در حال آماده‌سازی است.', 'info')}
-                  aria-label="تماس صوتی"
-                  className="calm-control w-9 h-9 flex items-center justify-center bg-white text-[#43504A] hover:text-[#006B47] cursor-pointer"
-                >
-                  <Phone className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
                   onClick={() => setInfoOpen((v) => !v)}
                   aria-label="اطلاعات گفتگو"
                   className="calm-control w-9 h-9 flex items-center justify-center bg-white text-[#43504A] hover:text-[#006B47] cursor-pointer"
@@ -394,7 +386,7 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
               ))}
             </div>
 
-            {/* Image Attachment Picker (real upload + quick gallery) */}
+            {/* Image Attachment Picker (real device upload only) */}
             {attachOpen && (
               <div className="px-4 py-2.5 border-t border-[#EDF2EE] bg-white flex items-center gap-2 overflow-x-auto no-scrollbar">
                 <input
@@ -413,25 +405,6 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
                   <Upload className="w-4 h-4" />
                   <span>{uploading ? 'در حال آپلود...' : 'آپلود از دستگاه'}</span>
                 </button>
-                {[
-                  { url: ASSETS.rashtSquare, label: 'میدان شهرداری رشت' },
-                  { url: ASSETS.azadiTower, label: 'برج آزادی' },
-                  { url: ASSETS.mirzaMemorial, label: 'میرزا کوچک‌خان' },
-                  { url: ASSETS.iranFlag, label: 'پرچم ایران' },
-                ].map((img) => (
-                  <button
-                    key={img.label}
-                    type="button"
-                    onClick={() => {
-                      sendMessage(activeConv.id, img.label, img.url);
-                      setAttachOpen(false);
-                    }}
-                    className="flex items-center gap-2 p-1.5 pl-3 rounded-lg border border-[#DEE5E0] bg-[#F7FAF8] hover:bg-[#E1F2E9] text-[11.5px] font-semibold shrink-0 cursor-pointer"
-                  >
-                    <img src={img.url} alt="" className="w-8 h-8 rounded object-cover" />
-                    <span>{img.label}</span>
-                  </button>
-                ))}
               </div>
             )}
 

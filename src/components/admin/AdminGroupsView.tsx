@@ -10,6 +10,7 @@ export const AdminGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
     state,
     adminSearch,
     reviewGroupStatus,
+    updateGroup,
     resolveGroupReport,
     addGatheringEvent,
     pushToast,
@@ -21,6 +22,10 @@ export const AdminGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
   const [location, setLocation] = useState('میدان شهرداری');
   const [timeLabel, setTimeLabel] = useState('امشب • ساعت ۲۱:۰۰');
   const [note, setNote] = useState('');
+  const [settingsGroupId, setSettingsGroupId] = useState<string | null>(null);
+  const [groupName, setGroupName] = useState('');
+  const [groupDescription, setGroupDescription] = useState('');
+  const [groupCity, setGroupCity] = useState('');
 
   const q = adminSearch.trim().toLowerCase();
   const filteredGroups = q
@@ -62,6 +67,16 @@ export const AdminGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
     setEventModal(false);
   };
 
+  const handleUpdateGroup = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!settingsGroupId || !groupName.trim()) {
+      pushToast('نام گروه را وارد کنید.', 'error');
+      return;
+    }
+    updateGroup(settingsGroupId, { name: groupName, description: groupDescription, city: groupCity });
+    setSettingsGroupId(null);
+  };
+
   return (
     <AdminLayout
       store={store}
@@ -69,7 +84,7 @@ export const AdminGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
       subtitle="پایش ترافیک پیام‌رسان، زمان‌بندی تجمعات شبانه و رسیدگی به گزارش‌ها"
       headerRight={
         <CalmBadge tone="emerald">
-          {formatPersianNumber(342 + state.groups.length - 4)} گروه فعال • ۸۶,۵۰۰ پیام امروز
+          {formatPersianNumber(state.groups.length)} گروه • {formatPersianNumber(state.groups.reduce((sum, group) => sum + group.messagesToday, 0))} پیام امروز
         </CalmBadge>
       }
     >
@@ -78,17 +93,17 @@ export const AdminGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
         <div className="calm-card p-4">
           <div className="text-[12px] text-[#64736C] font-semibold">گروه‌های فعال</div>
           <div className="text-2xl font-extrabold tabular-nums mt-1">
-            {formatPersianNumber(342 + state.groups.length - 4)}
+            {formatPersianNumber(state.groups.filter((group) => group.status === 'approved').length)}
           </div>
         </div>
         <div className="calm-card p-4">
           <div className="text-[12px] text-[#005437] font-semibold">پیام‌های امروز</div>
-          <div className="text-2xl font-extrabold text-[#006B47] tabular-nums mt-1">۸۶,۵۰۰</div>
+          <div className="text-2xl font-extrabold text-[#006B47] tabular-nums mt-1">{formatPersianNumber(state.groups.reduce((sum, group) => sum + group.messagesToday, 0))}</div>
         </div>
         <div className="calm-card p-4">
           <div className="text-[12px] text-[#64736C] font-semibold">درخواست گروه جدید</div>
           <div className="text-2xl font-extrabold tabular-nums mt-1">
-            {formatPersianNumber(pendingGroupsCount + 4)}
+            {formatPersianNumber(pendingGroupsCount)}
           </div>
         </div>
       </section>
@@ -132,7 +147,12 @@ export const AdminGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
                     <CalmButton
                       variant="secondary"
                       size="sm"
-                      onClick={() => pushToast(`تنظیمات گروه «${grp.name}» بازبینی شد.`, 'info')}
+                      onClick={() => {
+                        setSettingsGroupId(grp.id);
+                        setGroupName(grp.name);
+                        setGroupDescription(grp.description);
+                        setGroupCity(grp.city);
+                      }}
                     >
                       تنظیمات گروه
                     </CalmButton>
@@ -242,6 +262,57 @@ export const AdminGroupsView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
           </div>
         </section>
       </div>
+
+      {settingsGroupId && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setSettingsGroupId(null)}
+        >
+          <form
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={handleUpdateGroup}
+            className="calm-card w-full max-w-md p-5 space-y-3.5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-[15.5px] font-extrabold">تنظیمات گروه</h3>
+              <button type="button" onClick={() => setSettingsGroupId(null)} aria-label="بستن" className="p-1 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={groupName}
+              onChange={(event) => setGroupName(event.target.value)}
+              placeholder="نام گروه"
+              className="calm-input w-full h-10 px-3 text-[13px]"
+            />
+            <input
+              type="text"
+              value={groupCity}
+              onChange={(event) => setGroupCity(event.target.value)}
+              placeholder="شهر"
+              className="calm-input w-full h-10 px-3 text-[13px]"
+            />
+            <textarea
+              rows={3}
+              value={groupDescription}
+              onChange={(event) => setGroupDescription(event.target.value)}
+              placeholder="توضیحات گروه"
+              className="calm-input w-full p-3 text-[13px]"
+            />
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <CalmButton type="button" variant="secondary" onClick={() => setSettingsGroupId(null)}>
+                انصراف
+              </CalmButton>
+              <CalmButton type="submit" variant="primary">
+                ذخیره تنظیمات
+              </CalmButton>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Add Event Modal */}
       {eventModal && (

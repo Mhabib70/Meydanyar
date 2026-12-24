@@ -80,14 +80,17 @@ export const ProfileView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
     [state.posts]
   );
 
-  const displayedPosts: PostItem[] =
-    activeTab === 'posts'
-      ? userPosts
-      : activeTab === 'media'
+  const displayedPosts: PostItem[] = !isMe
+    ? activeTab === 'media'
       ? mediaPosts
-      : activeTab === 'saved'
-      ? savedPosts
-      : likedPosts;
+      : userPosts
+    : activeTab === 'posts'
+    ? userPosts
+    : activeTab === 'media'
+    ? mediaPosts
+    : activeTab === 'saved'
+    ? savedPosts
+    : likedPosts;
 
   const copyProfileLink = () => {
     const url = `${window.location.origin}${routeToPath('profile', { handle: user.handle })}`;
@@ -105,10 +108,9 @@ export const ProfileView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
     : [
         { id: 'posts', label: 'پست‌ها', icon: <Grid3X3 className="w-4 h-4" /> },
         { id: 'media', label: 'رسانه‌ها', icon: <ImageIcon className="w-4 h-4" /> },
-        { id: 'likes', label: 'پسندیده', icon: <Heart className="w-4 h-4" /> },
       ];
 
-  const resolvedTab: ProfileTab = !isMe && activeTab === 'saved' ? 'posts' : activeTab;
+  const resolvedTab: ProfileTab = !isMe && (activeTab === 'saved' || activeTab === 'likes') ? 'posts' : activeTab;
 
   return (
     <div className="max-w-[935px] mx-auto flex flex-col">
@@ -435,7 +437,7 @@ export const ProfileView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
         <div
           role="tablist"
           aria-label="تب‌های پروفایل"
-          className={`grid ${isMe ? 'grid-cols-4' : 'grid-cols-3'} max-w-lg mx-auto`}
+          className={`grid ${isMe ? 'grid-cols-4' : 'grid-cols-2'} max-w-lg mx-auto`}
         >
           {tabs.map((tab) => {
             const active = resolvedTab === tab.id;

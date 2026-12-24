@@ -6,10 +6,6 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import {
-  REGIONAL_GATHERING_STATS,
-  WEEKLY_ENGAGEMENT_CHART,
-} from '../../data/seedData';
 import type { HamnavaStore } from '../../store/useHamnavaStore';
 import { formatPersianNumber, toPersianDigits } from '../../utils/hamnavaLogic';
 import { AdminLayout } from '../layout/AdminLayout';
@@ -21,33 +17,58 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
   const activeContest = state.contests.find((c) => c.status === 'active') ?? state.contests[0];
   const pendingGroups = state.groups.filter((g) => g.status === 'pending');
   const openCases = state.cases.filter((c) => c.status === 'pending');
+  const openGroupReports = state.groupReports.filter((report) => report.status === 'open');
+  const totalMessages = state.groups.reduce((sum, group) => sum + group.messagesToday, 0);
+  const totalContestEntries = state.contests.reduce((sum, contest) => sum + contest.entries.length, 0);
+  const engagementBars = [
+    { label: 'پست‌ها', value: state.posts.length },
+    { label: 'پیام‌های گروهی', value: totalMessages },
+    { label: 'پاسخ مسابقات', value: totalContestEntries },
+  ];
+  const maxEngagement = Math.max(1, ...engagementBars.map((bar) => bar.value));
+  const regionalStats = Object.entries(
+    state.users.reduce<Record<string, { count: number; online: number }>>((accumulator, user) => {
+      const city = user.city.split('،')[0] || 'نامشخص';
+      const current = accumulator[city] ?? { count: 0, online: 0 };
+      accumulator[city] = { count: current.count + 1, online: current.online + (user.isOnline ? 1 : 0) };
+      return accumulator;
+    }, {})
+  )
+    .map(([label, stats]) => ({
+      label,
+      ...stats,
+      percent: state.users.length ? Math.round((stats.count / state.users.length) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5);
+  const openQueueCount = openCases.length + pendingGroups.length + openGroupReports.length;
 
   const kpis = [
     {
       label: 'کاربران فعال کل',
-      value: '۴۸,۳۲۰',
-      sub: '۱,۲۴۰+ عضو جدید امروز',
+      value: formatPersianNumber(state.users.length),
+      sub: 'کاربر در سامانه',
       icon: <Users className="w-4 h-4 text-[#006B47]" />,
       accent: 'text-[#006B47]',
     },
     {
       label: 'پست‌ها و تصاویر',
-      value: formatPersianNumber(12840 + state.posts.length - 4),
-      sub: '۱,۹۱۰ پست در ۲۴ ساعت اخیر',
+      value: formatPersianNumber(state.posts.length),
+      sub: 'پست در سامانه',
       icon: <FileImage className="w-4 h-4 text-[#006B47]" />,
       accent: 'text-[#43504A]',
     },
     {
       label: 'گروه‌ها و پیام‌ها',
-      value: '۸۶,۵۰۰',
-      sub: `${formatPersianNumber(342 + state.groups.length - 4)} گروه فعال تجمعات`,
+      value: formatPersianNumber(totalMessages),
+      sub: `${formatPersianNumber(state.groups.length)} گروه فعال تجمعات`,
       icon: <MessageSquare className="w-4 h-4 text-[#006B47]" />,
       accent: 'text-[#43504A]',
     },
     {
       label: 'مسابقات و قرعه‌کشی',
-      value: formatPersianNumber(activeContest?.participantsCount ?? 1482),
-      sub: `دوره ۲۴ آنلاین • ${formatPersianNumber(activeContest?.correctCount ?? 964)} درست`,
+      value: formatPersianNumber(activeContest?.participantsCount ?? 0),
+      sub: `دوره ${toPersianDigits(activeContest?.cycleNumber ?? 0)} • ${formatPersianNumber(activeContest?.correctCount ?? 0)} درست`,
       icon: <Trophy className="w-4 h-4 text-[#006B47]" />,
       accent: 'text-[#006B47]',
     },
@@ -84,37 +105,26 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
           <div className="flex items-start justify-between gap-2 mb-5">
             <div>
               <h2 className="text-[16px] font-extrabold text-[#111815]">
-                رشد تعاملات کل وب‌اپ (۷ روز اخیر)
+                ترکیب فعالیت‌های فعلی سامانه
               </h2>
               <p className="text-[12px] text-[#64736C] mt-0.5">
-                مجموع پست‌ها، پیام‌های گروهی و مشارکت در مسابقات
+                تعداد واقعی پست‌ها، پیام‌های گروهی و پاسخ‌های ثبت‌شده در مسابقات
               </p>
             </div>
-            <CalmBadge tone="emerald">رشد ۲۴٪ هفتگی</CalmBadge>
+            <CalmBadge tone="emerald">{formatPersianNumber(state.posts.length + totalMessages + totalContestEntries)} تعامل</CalmBadge>
           </div>
 
           <div className="flex-1 flex items-end justify-between gap-3 h-52 pt-4 pb-2 border-b border-[#EDF2EE]">
-            {WEEKLY_ENGAGEMENT_CHART.map((bar, idx) => (
-              <div key={bar.day} className="flex-1 flex flex-col items-center justify-end h-full gap-2">
+            {engagementBars.map((bar) => (
+              <div key={bar.label} className="flex-1 flex flex-col items-center justify-end h-full gap-2">
+                <div className="text-[11px] font-bold tabular-nums text-[#005437]">{formatPersianNumber(bar.value)}</div>
                 <div className="w-full max-w-[38px] bg-[#EEF3F0] rounded-t-md flex items-end h-full overflow-hidden">
                   <div
-                    style={{ height: `${bar.value}%` }}
-                    className={`w-full rounded-t-md transition-all ${
-                      idx === WEEKLY_ENGAGEMENT_CHART.length - 1
-                        ? 'bg-[#006B47]'
-                        : 'bg-[#2C7A5D]'
-                    }`}
+                    style={{ height: `${Math.max(4, (bar.value / maxEngagement) * 100)}%` }}
+                    className="w-full rounded-t-md bg-[#006B47] transition-all"
                   />
                 </div>
-                <span
-                  className={`text-[11px] whitespace-nowrap ${
-                    idx === WEEKLY_ENGAGEMENT_CHART.length - 1
-                      ? 'font-bold text-[#005437]'
-                      : 'text-[#64736C]'
-                  }`}
-                >
-                  {bar.day}
-                </span>
+                <span className="text-[11px] whitespace-nowrap text-[#64736C]">{bar.label}</span>
               </div>
             ))}
           </div>
@@ -124,7 +134,7 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
         <section className="xl:col-span-5 calm-card p-5 flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-[16px] font-extrabold text-[#111815]">صف اقدامات فوری مدیر</h2>
-            <CalmBadge tone="danger">{toPersianDigits(openCases.length + pendingGroups.length + 1)} مورد</CalmBadge>
+            <CalmBadge tone="danger">{toPersianDigits(openQueueCount)} مورد باز</CalmBadge>
           </div>
 
           <div className="space-y-2.5">
@@ -156,7 +166,10 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
               <CalmButton
                 size="sm"
                 variant="secondary"
-                onClick={() => navigate('admin-case-review', { caseId: 'case-4092' })}
+                onClick={() => {
+                  const firstCase = openCases[0];
+                  if (firstCase) navigate('admin-case-review', { caseId: firstCase.id });
+                }}
               >
                 بررسی
               </CalmButton>
@@ -165,10 +178,10 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
             <div className="p-3.5 rounded-xl bg-[#F4F7F5] border border-[#E2EAE4] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[13px] font-bold text-[#111815] truncate">
-                  مدیریت مسابقه آنلاین دوره ۲۴
+                  مدیریت مسابقه آنلاین دوره {toPersianDigits(activeContest?.cycleNumber ?? 0)}
                 </div>
                 <div className="text-[11px] text-[#64736C] tabular-nums">
-                  {formatPersianNumber(activeContest?.participantsCount ?? 1482)} شرکت‌کننده • کلید مخفی
+                  {formatPersianNumber(activeContest?.participantsCount ?? 0)} شرکت‌کننده • کلید مخفی
                 </div>
               </div>
               <CalmButton
@@ -183,9 +196,9 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
             <div className="p-3.5 rounded-xl bg-[#F4F7F5] border border-[#E2EAE4] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[13px] font-bold text-[#111815] truncate">
-                  بازبینی گزارش‌های گروه «همبستگی تهران»
+                  بازبینی گزارش‌های گروه «{openGroupReports[0]?.groupName ?? 'بدون گزارش باز'}»
                 </div>
-                <div className="text-[11px] text-[#64736C]">۳ پیام مشکوک به تبلیغات</div>
+                <div className="text-[11px] text-[#64736C]">{formatPersianNumber(openGroupReports[0]?.reportsCount ?? 0)} گزارش باز</div>
               </div>
               <CalmButton
                 size="sm"
@@ -212,17 +225,19 @@ export const AdminDashboardView: React.FC<{ store: HamnavaStore }> = ({ store })
             <CalmBadge tone="emerald">به‌روزرسانی زنده</CalmBadge>
           </div>
           <div className="space-y-4">
-            {REGIONAL_GATHERING_STATS.map((r) => (
-              <div key={r.label}>
+            {regionalStats.length === 0 ? (
+              <p className="text-[12px] text-[#64736C]">کاربری برای نمایش پراکندگی ثبت نشده است.</p>
+            ) : regionalStats.map((region) => (
+              <div key={region.label}>
                 <div className="flex items-center justify-between text-[12.5px] mb-1.5">
-                  <span className="font-bold text-[#111815]">{r.label}</span>
+                  <span className="font-bold text-[#111815]">{region.label}</span>
                   <span className="text-[#006B47] font-semibold tabular-nums">
-                    {r.users} ({toPersianDigits(r.percent)}٪)
+                    {formatPersianNumber(region.count)} کاربر • {formatPersianNumber(region.online)} آنلاین ({toPersianDigits(region.percent)}٪)
                   </span>
                 </div>
                 <div className="h-2.5 rounded-full bg-[#E5ECE7] overflow-hidden">
                   <div
-                    style={{ width: `${r.percent}%` }}
+                    style={{ width: `${region.percent}%` }}
                     className="h-full rounded-full bg-[#006B47]"
                   />
                 </div>
