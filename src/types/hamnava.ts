@@ -138,6 +138,7 @@ export interface ChatMessage {
 
 export interface Conversation {
   id: string;
+  userIds: string[];
   participantName: string;
   participantHandle: string;
   participantAvatarUrl?: string;
@@ -154,6 +155,7 @@ export interface Conversation {
 
 export interface NotificationItem {
   id: string;
+  userId: string;
   type: 'follow' | 'comment' | 'mention' | 'like' | 'event' | 'invite' | 'contest';
   actorName: string;
   actorAvatarUrl?: string;
@@ -172,6 +174,8 @@ export interface NotificationItem {
 
 export interface FriendRequest {
   id: string;
+  fromUserId: string;
+  toUserId: string;
   name: string;
   handle: string;
   bio: string;
@@ -183,6 +187,7 @@ export interface FriendRequest {
 
 export interface CommunityGroup {
   id: string;
+  memberIds: string[];
   name: string;
   description: string;
   city: string;
@@ -349,6 +354,7 @@ export interface UserPrivacySettings {
 
 export interface ActiveSession {
   id: string;
+  userId: string;
   device: string;
   location: string;
   lastActive: string;

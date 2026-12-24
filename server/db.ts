@@ -131,6 +131,48 @@ export function createSeedDatabase(): ServerDatabase {
 
 let cachedDb: ServerDatabase | null = null;
 
+export function migrateDatabase(parsed: Partial<ServerDatabase>, seed: ServerDatabase): ServerDatabase {
+  const legacyUserId = INITIAL_CURRENT_USER.id;
+  return {
+    ...seed,
+    ...parsed,
+    conversations: (parsed.conversations ?? seed.conversations).map((conversation) => ({
+      ...conversation,
+      userIds:
+        Array.isArray(conversation.userIds) && conversation.userIds.length > 0
+          ? conversation.userIds
+          : [legacyUserId],
+    })),
+    notifications: (parsed.notifications ?? seed.notifications).map((notification) => ({
+      ...notification,
+      userId: notification.userId || legacyUserId,
+    })),
+    friendRequests: (parsed.friendRequests ?? seed.friendRequests).map((request) => ({
+      ...request,
+      fromUserId: request.fromUserId || '',
+      toUserId: request.toUserId || legacyUserId,
+    })),
+    groups: (parsed.groups ?? seed.groups).map((group) => ({
+      ...group,
+      memberIds: Array.isArray(group.memberIds)
+        ? group.memberIds
+        : group.isMember
+          ? [legacyUserId]
+          : [],
+    })),
+    sessionsList: (parsed.sessionsList ?? seed.sessionsList).map((session) => ({
+      ...session,
+      userId: session.userId || legacyUserId,
+    })),
+    draftsByUser: parsed.draftsByUser ?? {},
+    blockedByUser: parsed.blockedByUser ?? {},
+    mutedByUser: parsed.mutedByUser ?? {},
+    followingByUser: parsed.followingByUser ?? seed.followingByUser,
+    credentials: parsed.credentials ?? {},
+    authSessions: parsed.authSessions ?? [],
+  };
+}
+
 export function getDb(): ServerDatabase {
   ensureDirs();
   if (cachedDb) return cachedDb;
@@ -139,16 +181,7 @@ export function getDb(): ServerDatabase {
       const raw = fs.readFileSync(DB_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<ServerDatabase>;
       const seed = createSeedDatabase();
-      cachedDb = {
-        ...seed,
-        ...parsed,
-        draftsByUser: parsed.draftsByUser ?? {},
-        blockedByUser: parsed.blockedByUser ?? {},
-        mutedByUser: parsed.mutedByUser ?? {},
-        followingByUser: parsed.followingByUser ?? seed.followingByUser,
-        credentials: parsed.credentials ?? {},
-        authSessions: parsed.authSessions ?? [],
-      };
+      cachedDb = migrateDatabase(parsed, seed);
       return cachedDb;
     } catch {
       // Fallback to fresh seed if JSON file was corrupted

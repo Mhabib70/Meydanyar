@@ -270,6 +270,7 @@ export const INITIAL_COMMENTS: PostComment[] = [
 export const INITIAL_CONVERSATIONS: Conversation[] = [
   {
     id: 'conv-1',
+    userIds: ['u-current', 'u-amir'],
     participantName: 'امیرحسین رضایی',
     participantHandle: '@amirhossein',
     participantAvatarUrl: ASSETS.avatarAmirhossein,
@@ -294,6 +295,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
   },
   {
     id: 'conv-2',
+    userIds: ['u-current', 'u-narges'],
     participantName: 'نرگس احمدی',
     participantHandle: '@narges',
     participantAvatarUrl: ASSETS.avatarNarges,
@@ -317,6 +319,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
   },
   {
     id: 'conv-3',
+    userIds: ['u-amir', 'u-narges'],
     participantName: 'نرگس احمدی',
     participantHandle: '@narges',
     participantAvatarUrl: ASSETS.avatarNarges,
@@ -333,6 +336,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
 export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
     id: 'n-1',
+    userId: 'u-current',
     type: 'follow',
     actorName: 'زهرا کریمی',
     actorAvatarUrl: ASSETS.avatarZahra,
@@ -346,6 +350,7 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   },
   {
     id: 'n-2',
+    userId: 'u-current',
     type: 'comment',
     actorName: 'امیرحسین رضایی',
     actorAvatarUrl: ASSETS.avatarAmirhossein,
@@ -361,6 +366,7 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   },
   {
     id: 'n-3',
+    userId: 'u-current',
     type: 'contest',
     actorName: 'میدان‌یار',
     actorInitials: 'می',
@@ -373,6 +379,7 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   },
   {
     id: 'n-4',
+    userId: 'u-amir',
     type: 'follow',
     actorName: 'کاربر میدان‌یار',
     actorInitials: 'می',
@@ -388,6 +395,8 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
 export const INITIAL_FRIEND_REQUESTS: FriendRequest[] = [
   {
     id: 'fr-1',
+    fromUserId: 'u-zahra',
+    toUserId: 'u-current',
     name: 'زهرا کریمی',
     handle: '@zahra',
     bio: 'عضو جدید میدان‌یار',
@@ -398,6 +407,8 @@ export const INITIAL_FRIEND_REQUESTS: FriendRequest[] = [
   },
   {
     id: 'fr-2',
+    fromUserId: 'u-alireza',
+    toUserId: 'u-current',
     name: 'علیرضا محمدی',
     handle: '@alireza',
     bio: 'همراه میدان‌یار',
@@ -411,6 +422,7 @@ export const INITIAL_FRIEND_REQUESTS: FriendRequest[] = [
 export const INITIAL_GROUPS: CommunityGroup[] = [
   {
     id: 'grp-rasht',
+    memberIds: ['u-current', 'u-amir', 'u-narges'],
     name: 'تالار رشت',
     description: 'گفتگو و هماهنگی اعضای میدان‌یار در رشت',
     city: 'رشت، ایران',
@@ -424,6 +436,7 @@ export const INITIAL_GROUPS: CommunityGroup[] = [
   },
   {
     id: 'grp-tehran',
+    memberIds: ['u-amir', 'u-narges'],
     name: 'تالار تهران',
     description: 'گردهمایی‌ها و فعالیت‌های تهران',
     city: 'تهران، ایران',
@@ -437,6 +450,7 @@ export const INITIAL_GROUPS: CommunityGroup[] = [
   },
   {
     id: 'grp-isfahan',
+    memberIds: ['u-alireza'],
     name: 'تالار اصفهان',
     description: 'گروه جدید اعضای اصفهان',
     city: 'اصفهان، ایران',
@@ -624,6 +638,7 @@ export const INITIAL_PRIVACY_SETTINGS: UserPrivacySettings = {
 export const INITIAL_SESSIONS: ActiveSession[] = [
   {
     id: 'session-1',
+    userId: 'u-current',
     device: 'Chrome روی ویندوز',
     location: 'رشت، ایران',
     lastActive: 'هم‌اکنون',
@@ -631,6 +646,7 @@ export const INITIAL_SESSIONS: ActiveSession[] = [
   },
   {
     id: 'session-2',
+    userId: 'u-current',
     device: 'Safari روی آیفون',
     location: 'رشت، ایران',
     lastActive: 'دیروز',

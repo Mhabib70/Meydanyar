@@ -7,6 +7,8 @@ import type { NextFunction, Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { INITIAL_PRIVACY_SETTINGS } from './src/data/seedData.ts';
 import type {
+  CommunityGroup,
+  Conversation,
   ModerationCase,
   PostComment,
   PostItem,
@@ -239,26 +241,46 @@ function serializeBootstrap(db: ServerDatabase, req: AuthRequest) {
       };
     });
 
-  const conversations = req.authUser
-    ? db.conversations.map((conv) => {
-        const u = userByName.get(conv.participantName);
-        const g = conv.isGroup ? groupByName.get(conv.participantName) : undefined;
-        return {
-          ...conv,
-          participantAvatarUrl: conv.participantAvatarUrl || u?.avatarUrl || g?.coverUrl,
-        };
-      })
+  const conversations = req.authUser && userId
+    ? db.conversations
+        .filter((conv) => conv.userIds.includes(userId))
+        .map((conv) => {
+          const otherId = conv.isGroup ? undefined : conv.userIds.find((id) => id !== userId);
+          const u = otherId ? userById.get(otherId) : userByName.get(conv.participantName);
+          const g = conv.isGroup ? groupByName.get(conv.participantName) : undefined;
+          return {
+            ...conv,
+            participantName: u?.name ?? g?.name ?? conv.participantName,
+            participantHandle: u?.handle ?? conv.participantHandle,
+            participantAvatarUrl: u?.avatarUrl ?? g?.coverUrl ?? conv.participantAvatarUrl,
+            participantInitials: u?.avatarInitials ?? conv.participantInitials,
+            participantTint: u?.avatarTint ?? conv.participantTint,
+            isOnline: u?.isOnline ?? conv.isOnline,
+            verified: u?.verified ?? conv.verified,
+            messages: conv.messages.map((message) => ({
+              ...message,
+              isMine: message.senderId === userId,
+            })),
+          };
+        })
     : [];
 
-  const notifications = req.authUser
-    ? db.notifications.map((n) => {
-        const u = userByName.get(n.actorName);
-        return {
-          ...n,
-          actorAvatarUrl: n.actorAvatarUrl || u?.avatarUrl,
-        };
-      })
+  const notifications = req.authUser && userId
+    ? db.notifications
+        .filter((notification) => notification.userId === userId)
+        .map((notification) => {
+          const u = userByName.get(notification.actorName);
+          return {
+            ...notification,
+            actorAvatarUrl: notification.actorAvatarUrl || u?.avatarUrl,
+          };
+        })
     : [];
+
+  const groups = db.groups.map((group) => ({
+    ...group,
+    isMember: userId ? group.memberIds.includes(userId) : false,
+  }));
 
   return {
     auth: {
@@ -272,8 +294,10 @@ function serializeBootstrap(db: ServerDatabase, req: AuthRequest) {
     comments,
     conversations,
     notifications,
-    friendRequests: req.authUser ? db.friendRequests : [],
-    groups: db.groups,
+    friendRequests: req.authUser && userId
+      ? db.friendRequests.filter((request) => request.toUserId === userId)
+      : [],
+    groups,
     events: db.events,
     contests,
     cases: isAdmin ? db.cases : [],
@@ -283,7 +307,9 @@ function serializeBootstrap(db: ServerDatabase, req: AuthRequest) {
     systemSettings: db.systemSettings,
     privacySettings:
       (userId && db.privacyByUser[userId]) || INITIAL_PRIVACY_SETTINGS,
-    sessions: req.authUser ? db.sessionsList : [],
+    sessions: req.authUser && userId
+      ? db.sessionsList.filter((session) => session.userId === userId)
+      : [],
     drafts: userId ? db.draftsByUser[userId] ?? [] : [],
     blockedUserIds: blockedIds,
     mutedUserIds: mutedIds,
@@ -1038,7 +1064,9 @@ async function startServer() {
     db.authSessions = db.authSessions.filter(
       (s) => s.userId !== req.authUser!.id || s.tokenHash === myHash
     );
-    db.sessionsList = db.sessionsList.filter((s) => s.isCurrent);
+    db.sessionsList = db.sessionsList.filter(
+      (session) => session.userId !== req.authUser!.id || session.isCurrent
+    );
     saveDb(db);
     res.json({ ok: true });
   });
@@ -1046,23 +1074,34 @@ async function startServer() {
   // --- Conversations & Messages ---
   app.post('/api/conversations', requireAuth, (req: AuthRequest, res) => {
     const db = getDb();
+    const currentUser = req.authUser!;
     const handle = sanitizeTextInput(req.body?.handle, 60);
-    const name = sanitizeTextInput(req.body?.name, 80);
-    const existing = db.conversations.find((c) => c.participantHandle === handle);
+    const targetUser = db.users.find((user) => user.handle === handle);
+    if (!targetUser || targetUser.id === currentUser.id) {
+      res.status(404).json({ error: 'کاربر مقصد یافت نشد.' });
+      return;
+    }
+    const existing = db.conversations.find(
+      (conversation) =>
+        !conversation.isGroup &&
+        conversation.userIds.length === 2 &&
+        conversation.userIds.includes(currentUser.id) &&
+        conversation.userIds.includes(targetUser.id)
+    );
     if (existing) {
       res.json(existing);
       return;
     }
-    const targetUser = db.users.find((u) => u.handle === handle);
-    const conv = {
-      id: `conv-${Date.now()}`,
-      participantName: targetUser?.name || name || 'کاربر میدان‌یار',
-      participantHandle: targetUser?.handle || handle || '@user',
-      participantAvatarUrl: targetUser?.avatarUrl,
-      participantInitials: targetUser?.avatarInitials || makeAvatarInitials(name || 'کا'),
-      participantTint: targetUser?.avatarTint || '#006B47',
-      isOnline: Boolean(targetUser?.isOnline),
-      verified: Boolean(targetUser?.verified),
+    const conv: Conversation = {
+      id: `conv-${Date.now()}-${crypto.randomInt(10, 99)}`,
+      userIds: [currentUser.id, targetUser.id],
+      participantName: targetUser.name,
+      participantHandle: targetUser.handle,
+      participantAvatarUrl: targetUser.avatarUrl,
+      participantInitials: targetUser.avatarInitials,
+      participantTint: targetUser.avatarTint,
+      isOnline: targetUser.isOnline,
+      verified: targetUser.verified,
       isGroup: false,
       unreadCount: 0,
       lastTime: 'هم‌اکنون',
@@ -1075,7 +1114,10 @@ async function startServer() {
 
   app.post('/api/conversations/:id/messages', requireAuth, (req: AuthRequest, res) => {
     const db = getDb();
-    const conv = db.conversations.find((c) => c.id === req.params.id);
+    const conv = db.conversations.find(
+      (conversation) =>
+        conversation.id === req.params.id && conversation.userIds.includes(req.authUser!.id)
+    );
     if (!conv) return void res.status(404).json({ error: 'گفتگو یافت نشد.' });
     if (isVideoContent(req.body?.imageUrl) || req.body?.videoUrl) {
       res.status(400).json({ error: 'ارسال فیلم مجاز نیست؛ فقط متن و تصویر قابل بارگذاری است.' });
@@ -1091,60 +1133,72 @@ async function startServer() {
       text: text || 'تصویر پیوست‌شده',
       imageUrl,
       createdAt: 'هم‌اکنون',
-      isMine: true,
-      read: true,
+      isMine: false,
+      read: false,
     };
     conv.messages.push(msg);
     conv.lastTime = 'هم‌اکنون';
     conv.unreadCount = 0;
     saveDb(db);
     broadcastEvent('messages');
-    res.status(201).json(msg);
+    res.status(201).json({ ...msg, isMine: true });
   });
 
   app.post('/api/conversations/:id/read', requireAuth, (req: AuthRequest, res) => {
     const db = getDb();
-    const conv = db.conversations.find((c) => c.id === req.params.id);
-    if (conv) {
-      conv.unreadCount = 0;
-      saveDb(db);
-    }
-    res.json({ ok: true });
-  });
-
-  // --- Notifications / Friends / Groups ---
-  app.post('/api/notifications/read-all', requireAuth, (_req, res) => {
-    const db = getDb();
-    db.notifications = db.notifications.map((n) => ({ ...n, read: true }));
+    const conv = db.conversations.find(
+      (conversation) =>
+        conversation.id === req.params.id && conversation.userIds.includes(req.authUser!.id)
+    );
+    if (!conv) return void res.status(404).json({ error: 'گفتگو یافت نشد.' });
+    conv.unreadCount = 0;
     saveDb(db);
     res.json({ ok: true });
   });
 
-  app.post('/api/notifications/:id/read', requireAuth, (req, res) => {
+  // --- Notifications / Friends / Groups ---
+  app.post('/api/notifications/read-all', requireAuth, (req: AuthRequest, res) => {
     const db = getDb();
-    const n = db.notifications.find((x) => x.id === req.params.id);
-    if (n) {
-      n.read = true;
+    db.notifications = db.notifications.map((notification) =>
+      notification.userId === req.authUser!.id ? { ...notification, read: true } : notification
+    );
+    saveDb(db);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/notifications/:id/read', requireAuth, (req: AuthRequest, res) => {
+    const db = getDb();
+    const notification = db.notifications.find(
+      (item) => item.id === req.params.id && item.userId === req.authUser!.id
+    );
+    if (!notification) return void res.status(404).json({ error: 'اعلان یافت نشد.' });
+    notification.read = true;
+    saveDb(db);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/notifications/:id/action', requireAuth, (req: AuthRequest, res) => {
+    const db = getDb();
+    const notification = db.notifications.find(
+      (item) => item.id === req.params.id && item.userId === req.authUser!.id
+    );
+    const action = req.body?.action;
+    if (!notification) return void res.status(404).json({ error: 'اعلان یافت نشد.' });
+    if (action === 'followed' || action === 'accepted' || action === 'rejected') {
+      notification.read = true;
+      notification.actionTaken = action;
       saveDb(db);
     }
     res.json({ ok: true });
   });
 
-  app.post('/api/notifications/:id/action', requireAuth, (req, res) => {
+  app.post('/api/friends/:id/respond', requireAuth, (req: AuthRequest, res) => {
     const db = getDb();
-    const n = db.notifications.find((x) => x.id === req.params.id);
-    const act = req.body?.action;
-    if (n && (act === 'followed' || act === 'accepted' || act === 'rejected')) {
-      n.read = true;
-      n.actionTaken = act;
-      saveDb(db);
-    }
-    res.json({ ok: true });
-  });
-
-  app.post('/api/friends/:id/respond', requireAuth, (req, res) => {
-    const db = getDb();
-    db.friendRequests = db.friendRequests.filter((f) => f.id !== req.params.id);
+    const request = db.friendRequests.find(
+      (item) => item.id === req.params.id && item.toUserId === req.authUser!.id
+    );
+    if (!request) return void res.status(404).json({ error: 'درخواست دوستی یافت نشد.' });
+    db.friendRequests = db.friendRequests.filter((item) => item.id !== request.id);
     saveDb(db);
     res.json({ ok: true });
   });
@@ -1153,8 +1207,9 @@ async function startServer() {
     const db = getDb();
     const name = sanitizeTextInput(req.body?.name, 80);
     if (name.length < 3) return void res.status(400).json({ error: 'نام گروه حداقل ۳ نویسه باشد.' });
-    const group = {
+    const group: CommunityGroup = {
       id: `grp-${Date.now()}`,
+      memberIds: [req.authUser!.id],
       name,
       description: sanitizeTextInput(req.body?.description, 240) || 'تالار گفتگوی تازه میدان‌یار',
       city: sanitizeTextInput(req.body?.city, 50) || 'سراسر ایران',
@@ -1174,26 +1229,39 @@ async function startServer() {
 
   app.post('/api/groups/:id/membership', requireAuth, (req: AuthRequest, res) => {
     const db = getDb();
-    const grp = db.groups.find((g) => g.id === req.params.id);
+    const userId = req.authUser!.id;
+    const grp = db.groups.find((group) => group.id === req.params.id);
     if (!grp) return void res.status(404).json({ error: 'گروه یافت نشد.' });
-    grp.isMember = !grp.isMember;
-    grp.membersCount = Math.max(0, grp.membersCount + (grp.isMember ? 1 : -1));
+    const joined = !grp.memberIds.includes(userId);
+    grp.memberIds = joined
+      ? [...new Set([...grp.memberIds, userId])]
+      : grp.memberIds.filter((id) => id !== userId);
+    grp.membersCount = Math.max(0, grp.membersCount + (joined ? 1 : -1));
+    const groupConversation = db.conversations.find((conversation) => conversation.id === `conv-grp-${grp.id}`);
+    if (groupConversation) {
+      groupConversation.userIds = [...grp.memberIds];
+      groupConversation.memberCount = grp.membersCount;
+    }
     saveDb(db);
     broadcastEvent('groups');
-    res.json(grp);
+    res.json({ ...grp, isMember: joined });
   });
 
   app.post('/api/groups/:id/open-chat', requireAuth, (req: AuthRequest, res) => {
     const db = getDb();
-    const grp = db.groups.find((g) => g.id === req.params.id);
+    const userId = req.authUser!.id;
+    const grp = db.groups.find((group) => group.id === req.params.id);
     if (!grp) return void res.status(404).json({ error: 'گروه یافت نشد.' });
+    if (!grp.memberIds.includes(userId)) {
+      res.status(403).json({ error: 'برای باز کردن این گروه‌چت ابتدا عضو گروه شوید.' });
+      return;
+    }
     const convId = `conv-grp-${grp.id}`;
-    let conv = db.conversations.find(
-      (c) => c.id === convId || (c.isGroup && c.participantName === grp.name)
-    );
+    let conv = db.conversations.find((conversation) => conversation.id === convId);
     if (!conv) {
       conv = {
         id: convId,
+        userIds: [...grp.memberIds],
         participantName: grp.name,
         participantHandle: `@group_${grp.id}`,
         participantAvatarUrl: grp.coverUrl,
@@ -1218,9 +1286,12 @@ async function startServer() {
         ],
       };
       db.conversations.unshift(conv);
-      saveDb(db);
-      broadcastEvent('messages');
+    } else {
+      conv.userIds = [...grp.memberIds];
+      conv.memberCount = grp.membersCount;
     }
+    saveDb(db);
+    broadcastEvent('messages');
     res.json(conv);
   });
 
@@ -1596,7 +1667,9 @@ async function startServer() {
   });
 
   app.post('/api/admin/system/reset', requireAdmin, (_req, res) => {
-    resetDb();
+    const fresh = resetDb();
+    ensureAdminUser(fresh);
+    saveDb(fresh);
     broadcastEvent('all');
     res.json({ ok: true });
   });
