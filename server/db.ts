@@ -76,7 +76,6 @@ export interface ServerDatabase {
   followingByUser: Record<string, string[]>;
   credentials: Record<string, StoredCredential>;
   authSessions: StoredSession[];
-  adminPasswordHash: string | null;
 }
 
 export const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -127,7 +126,6 @@ export function createSeedDatabase(): ServerDatabase {
     },
     credentials: {},
     authSessions: [],
-    adminPasswordHash: null,
   };
 }
 
@@ -150,7 +148,6 @@ export function getDb(): ServerDatabase {
         followingByUser: parsed.followingByUser ?? seed.followingByUser,
         credentials: parsed.credentials ?? {},
         authSessions: parsed.authSessions ?? [],
-        adminPasswordHash: parsed.adminPasswordHash ?? null,
       };
       return cachedDb;
     } catch {
@@ -172,11 +169,6 @@ export function saveDb(db: ServerDatabase): void {
 
 export function resetDb(): ServerDatabase {
   const fresh = createSeedDatabase();
-  // Preserve admin password claim so reset doesn't reopen unauthenticated admin takeover
-  const prev = cachedDb;
-  if (prev?.adminPasswordHash) {
-    fresh.adminPasswordHash = prev.adminPasswordHash;
-  }
   saveDb(fresh);
   return fresh;
 }

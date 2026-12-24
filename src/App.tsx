@@ -66,13 +66,7 @@ export default function App() {
     route === 'admin-case-review';
 
   const renderAdminScreen = () => {
-    const isMhabib = state.currentUser?.handle?.toLowerCase().replace(/^@/, '') === 'mhabib70';
-    const isUserAdmin =
-      state.isAdmin ||
-      isMhabib ||
-      state.currentUser?.phone === '09105912852' ||
-      state.currentUser?.role === 'super_admin';
-    if (!state.isAuthenticated || !isUserAdmin) {
+    if (!state.isAuthenticated || !state.isAdmin || state.currentUser?.role !== 'super_admin') {
       return <AdminAuthGate store={store} />;
     }
 

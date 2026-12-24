@@ -23,13 +23,11 @@ import {
 import { getDb, resetDb, saveDb, UPLOADS_DIR } from './server/db.ts';
 import type { ServerDatabase, StoredSession } from './server/db.ts';
 import {
-  ADMIN_PHONE,
   createSessionToken,
   detectImageExtensionFromMagic,
   drawWinnersCrypto,
   hashPassword,
   hashToken,
-  isAdminPhone,
   isSafeImageUrl,
   isValidIranPhone,
   isVideoContent,
@@ -88,33 +86,18 @@ function addAudit(
   if (db.auditLogs.length > 80) db.auditLogs.length = 80;
 }
 
-function isMhabibUser(user: { handle?: string; phone?: string } | null | undefined): boolean {
-  if (!user) return false;
-  const h = (user.handle || '').toLowerCase().replace(/^@/, '');
-  return h === 'mhabib70' || isAdminPhone(user.phone);
-}
-
-function ensureAdminPhoneBinding(db: ServerDatabase): UserAccount {
-  const mhabib = db.users.find((u) => (u.handle || '').toLowerCase().replace(/^@/, '') === 'mhabib70');
-  if (mhabib) {
-    mhabib.role = 'super_admin';
-    mhabib.verified = true;
-    mhabib.status = 'verified';
-  }
-
-  let adminUser = db.users.find((u) => isAdminPhone(u.phone) || (u.handle || '').toLowerCase().replace(/^@/, '') === 'mhabib70');
+function ensureAdminUser(db: ServerDatabase): UserAccount {
+  let adminUser = db.users.find((u) => u.handle.toLowerCase() === '@meydanyar_admin');
   if (!adminUser) {
-    adminUser = db.users.find((u) => u.role === 'super_admin');
+    adminUser = db.users.find((u) => u.id === 'u-admin');
   }
   if (!adminUser) {
     adminUser = {
       id: 'u-admin',
       name: 'مدیر ارشد میدان‌یار',
       handle: '@meydanyar_admin',
-      phone: ADMIN_PHONE,
       bio: 'مدیر کل سامانه میدان‌یار',
       city: 'ایران',
-      website: 'meydanyar.ir',
       joinedAt: 'فروردین ۱۴۰۱',
       avatarInitials: 'می',
       avatarTint: '#006B47',
@@ -133,27 +116,24 @@ function ensureAdminPhoneBinding(db: ServerDatabase): UserAccount {
     };
     db.users.unshift(adminUser);
   }
-  adminUser.phone = ADMIN_PHONE;
+  adminUser.handle = '@meydanyar_admin';
   adminUser.role = 'super_admin';
   adminUser.verified = true;
   adminUser.status = 'verified';
-
-  // Ensure other super_admins remain valid
-  for (const u of db.users) {
-    if (u.id !== adminUser.id && (u.handle || '').toLowerCase().replace(/^@/, '') === 'mhabib70') {
-      u.role = 'super_admin';
-      u.verified = true;
-    }
+  delete adminUser.phone;
+  for (const [key, credential] of Object.entries(db.credentials)) {
+    if (credential.userId === adminUser.id) delete db.credentials[key];
   }
   return adminUser;
 }
 
 function isAdminPasscodeConfigured(): boolean {
-  return Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
+  const passcode = process.env.ADMIN_PASSCODE?.trim();
+  return Boolean(passcode && passcode.length >= 12);
 }
 
-function isAdminSetupRequired(db: ServerDatabase): boolean {
-  return !isAdminPasscodeConfigured() && !db.adminPasswordHash;
+function isAdminSetupRequired(_db: ServerDatabase): boolean {
+  return !isAdminPasscodeConfigured();
 }
 
 function pruneExpiredSessions(db: ServerDatabase): void {
@@ -175,7 +155,7 @@ function resolveSession(req: AuthRequest, _res: Response, next: NextFunction): v
       if (found) {
         const user = db.users.find((u) => u.id === found.userId) ?? null;
         if (user && user.status !== 'suspended') {
-          const validAdmin = Boolean(found.isAdmin || isMhabibUser(user) || user.role === 'super_admin');
+          const validAdmin = Boolean(found.isAdmin && user.role === 'super_admin');
           req.session = { ...found, isAdmin: validAdmin };
           req.authUser = user;
         }
@@ -194,7 +174,7 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void 
 }
 
 function requireAdmin(req: AuthRequest, res: Response, next: NextFunction): void {
-  if (!req.session?.isAdmin && !isMhabibUser(req.authUser) && req.authUser?.role !== 'super_admin') {
+  if (!req.session?.isAdmin || req.authUser?.role !== 'super_admin') {
     res.status(403).json({ error: 'دسترسی به پنل مدیریت فقط با حساب مجاز امکان‌پذیر است.' });
     return;
   }
@@ -208,11 +188,7 @@ function stripPhone(u: UserAccount): UserAccount {
 
 function serializeBootstrap(db: ServerDatabase, req: AuthRequest) {
   const userId = req.authUser?.id ?? null;
-  const isAdmin = Boolean(
-    (req.session?.isAdmin || isMhabibUser(req.authUser)) &&
-      req.authUser &&
-      (isAdminPhone(req.authUser.phone) || isMhabibUser(req.authUser) || req.authUser.role === 'super_admin')
-  );
+  const isAdmin = Boolean(req.session?.isAdmin && req.authUser?.role === 'super_admin');
   const blockedIds = userId ? db.blockedByUser[userId] ?? [] : [];
   const mutedIds = userId ? db.mutedByUser[userId] ?? [] : [];
   const followingIds = userId
@@ -230,7 +206,7 @@ function serializeBootstrap(db: ServerDatabase, req: AuthRequest) {
 
   const currentUser = req.authUser
     ? publicUsers.find((u) => u.id === req.authUser?.id) ?? stripPhone(req.authUser)
-    : publicUsers.find((u) => !isAdminPhone(u.phone)) ?? publicUsers[0];
+    : publicUsers.find((u) => u.role !== 'super_admin') ?? publicUsers[0];
 
   const contests = db.contests.map((c) =>
     sanitizeContestForClient(c, { isAdmin, userId })
@@ -333,9 +309,8 @@ async function startServer() {
   });
   app.use(resolveSession);
 
-  // Initialize DB file eagerly on boot and enforce admin phone binding
   const bootDb = getDb();
-  ensureAdminPhoneBinding(bootDb);
+  ensureAdminUser(bootDb);
   saveDb(bootDb);
 
   // --- Safe Uploaded Image Serving ---
@@ -400,10 +375,6 @@ async function startServer() {
     }
     if (!isValidIranPhone(phone)) {
       res.status(400).json({ error: 'شماره تلفن همراه معتبر وارد کنید (مثلاً 09123456789).' });
-      return;
-    }
-    if (isAdminPhone(phone)) {
-      res.status(403).json({ error: 'این شماره مخصوص مدیر کل سیستم است. از بخش ورود استفاده کنید.' });
       return;
     }
     if (rawHandle.length < 3) {
@@ -490,47 +461,6 @@ async function startServer() {
       return;
     }
 
-    // Dedicated admin phone login (09105912852)
-    if (isAdminPhone(normalizedPhone)) {
-      const adminUser = ensureAdminPhoneBinding(db);
-      let valid = false;
-      if (isAdminPasscodeConfigured()) {
-        valid = timingSafeStringEqual(password, (process.env.ADMIN_PASSCODE ?? '').trim());
-      } else if (db.adminPasswordHash) {
-        valid = verifyPassword(password, db.adminPasswordHash);
-      } else if (db.credentials[ADMIN_PHONE]) {
-        valid = verifyPassword(password, db.credentials[ADMIN_PHONE].passwordHash);
-      } else {
-        // First-time claim: require at least 6 chars so manager can activate with their chosen password
-        if (password.length < 6) {
-          res.status(400).json({ error: 'برای فعال‌سازی اولیه حساب مدیر، رمز عبور حداقل ۶ نویسه وارد کنید.' });
-          return;
-        }
-        db.adminPasswordHash = hashPassword(password);
-        db.credentials[ADMIN_PHONE] = { userId: adminUser.id, passwordHash: db.adminPasswordHash };
-        valid = true;
-        addAudit(db, adminUser.name, 'فعال‌سازی اولیه حساب مدیریت کل', 'success');
-      }
-
-      if (!valid) {
-        res.status(401).json({ error: 'رمز عبور حساب مدیریت نادرست است.' });
-        return;
-      }
-
-      const token = createSessionToken();
-      db.authSessions.push({
-        tokenHash: hashToken(token),
-        userId: adminUser.id,
-        isAdmin: true,
-        createdAt: Date.now(),
-        expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7,
-        device: sanitizeTextInput(req.headers['user-agent'], 80) || 'پنل مدیریت',
-      });
-      saveDb(db);
-      res.json({ token, user: adminUser, isAdmin: true });
-      return;
-    }
-
     const cred =
       (normalizedPhone && db.credentials[normalizedPhone]) ||
       db.credentials[rawIdentifier];
@@ -549,19 +479,18 @@ async function startServer() {
       return;
     }
 
-    const isAdmin = isAdminPhone(user.phone);
     const token = createSessionToken();
     db.authSessions.push({
       tokenHash: hashToken(token),
       userId: user.id,
-      isAdmin,
+      isAdmin: false,
       createdAt: Date.now(),
       expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7,
       device: sanitizeTextInput(req.headers['user-agent'], 80) || 'مرورگر وب',
     });
     saveDb(db);
 
-    res.json({ token, user, isAdmin });
+    res.json({ token, user, isAdmin: false });
   });
 
   app.post('/api/auth/logout', (req: AuthRequest, res) => {
@@ -579,82 +508,40 @@ async function startServer() {
     const db = getDb();
     res.json({
       isAuthenticated: Boolean(req.authUser),
-      isAdmin: Boolean(req.session?.isAdmin && req.authUser && isAdminPhone(req.authUser.phone)),
+      isAdmin: Boolean(req.session?.isAdmin && req.authUser?.role === 'super_admin'),
       adminSetupRequired: isAdminSetupRequired(db),
       user: req.authUser ?? null,
     });
   });
 
-  // --- Admin Claim & Unlock (Strictly restricted to ADMIN_PHONE = 09105912852) ---
+  // --- Admin Status & Login ---
   app.get('/api/admin/status', (req: AuthRequest, res) => {
     const db = getDb();
     res.json({
       setupRequired: isAdminSetupRequired(db),
       envConfigured: isAdminPasscodeConfigured(),
-      isAdmin: Boolean(req.session?.isAdmin && req.authUser && isAdminPhone(req.authUser.phone)),
+      isAdmin: Boolean(req.session?.isAdmin && req.authUser?.role === 'super_admin'),
     });
-  });
-
-  app.post('/api/admin/claim', (req: AuthRequest, res) => {
-    const db = getDb();
-    const phone = normalizePhone(req.body?.phone);
-    if (!isAdminPhone(phone)) {
-      res.status(403).json({ error: 'شماره تلفن وارد شده مجاز به مدیریت سیستم نیست.' });
-      return;
-    }
-    if (!isAdminSetupRequired(db)) {
-      res.status(409).json({ error: 'رمز مدیر کل سیستم قبلاً تنظیم شده است.' });
-      return;
-    }
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (password.length < 8) {
-      res.status(400).json({ error: 'رمز مدیر کل باید حداقل ۸ نویسه باشد.' });
-      return;
-    }
-    const adminUser = ensureAdminPhoneBinding(db);
-    db.adminPasswordHash = hashPassword(password);
-    db.credentials[ADMIN_PHONE] = { userId: adminUser.id, passwordHash: db.adminPasswordHash };
-    const token = createSessionToken();
-    db.authSessions.push({
-      tokenHash: hashToken(token),
-      userId: adminUser.id,
-      isAdmin: true,
-      createdAt: Date.now(),
-      expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7,
-      device: sanitizeTextInput(req.headers['user-agent'], 80) || 'پنل مدیریت',
-    });
-    addAudit(db, adminUser.name, 'تنظیم اولیه رمز مدیر کل سیستم', 'success');
-    saveDb(db);
-    res.json({ token, user: adminUser, isAdmin: true });
   });
 
   app.post('/api/admin/login', (req: AuthRequest, res) => {
     const db = getDb();
-    const phone = normalizePhone(req.body?.phone);
-    if (!isAdminPhone(phone)) {
-      res.status(403).json({ error: 'دسترسی به پنل مدیریت فقط با شماره مدیر مجاز امکان‌پذیر است.' });
-      return;
-    }
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password) {
       res.status(400).json({ error: 'رمز عبور مدیر را وارد کنید.' });
       return;
     }
-    let valid = false;
-    if (isAdminPasscodeConfigured()) {
-      valid = timingSafeStringEqual(password, (process.env.ADMIN_PASSCODE ?? '').trim());
-    } else if (db.adminPasswordHash) {
-      valid = verifyPassword(password, db.adminPasswordHash);
-    } else {
-      res.status(409).json({ error: 'ابتدا باید رمز مدیر کل را در فرم راه‌اندازی اولیه تنظیم کنید.' });
+    if (!isAdminPasscodeConfigured()) {
+      res.status(503).json({ error: 'ADMIN_PASSCODE با حداقل ۱۲ نویسه باید در محیط سرور تنظیم شود.' });
       return;
     }
+    const valid = timingSafeStringEqual(password, (process.env.ADMIN_PASSCODE ?? '').trim());
     if (!valid) {
       res.status(401).json({ error: 'رمز عبور پنل مدیریت نادرست است.' });
       return;
     }
 
-    const adminUser = ensureAdminPhoneBinding(db);
+    const adminUser = ensureAdminUser(db);
     const token = createSessionToken();
     db.authSessions.push({
       tokenHash: hashToken(token),
@@ -1701,7 +1588,6 @@ async function startServer() {
       ...db,
       credentials: '[REDACTED]',
       authSessions: '[REDACTED]',
-      adminPasswordHash: db.adminPasswordHash ? '[SET]' : null,
     };
     saveDb(db);
     res.setHeader('Content-Type', 'application/json');

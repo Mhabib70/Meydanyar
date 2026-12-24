@@ -38,13 +38,6 @@ export function isValidIranPhone(phone: string): boolean {
   return /^09\d{9}$/.test(phone);
 }
 
-export const ADMIN_PHONE = normalizePhone(process.env.ADMIN_PHONE || '09105912852');
-
-export function isAdminPhone(phone: unknown): boolean {
-  const normalized = normalizePhone(phone);
-  return Boolean(normalized && normalized === ADMIN_PHONE);
-}
-
 const VIDEO_EXT_RE = /\.(mp4|mov|webm|mkv|avi|flv|wmv|m4v|3gp)(\?|#|$)/i;
 
 export function isVideoContent(input: unknown): boolean {

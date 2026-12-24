@@ -414,32 +414,12 @@ export function useHamnavaStore() {
     navigate('timeline');
   }, [navigate, pushToast, refreshFromServer]);
 
-  const claimAdminPassword = useCallback(
-    async (phone: string, password: string) => {
-      try {
-        const res = await apiRequest<{ token: string }>('/api/admin/claim', {
-          method: 'POST',
-          body: JSON.stringify({ phone, password }),
-        });
-        setAuthToken(res.token);
-        await refreshFromServer();
-        pushToast('رمز مدیر کل سیستم تنظیم و پنل مدیریت فعال شد.');
-        return { ok: true };
-      } catch (err) {
-        const msg = (err as Error).message;
-        pushToast(msg, 'error');
-        return { ok: false, error: msg };
-      }
-    },
-    [pushToast, refreshFromServer]
-  );
-
   const loginAdmin = useCallback(
-    async (phone: string, password: string) => {
+    async (password: string) => {
       try {
         const res = await apiRequest<{ token: string }>('/api/admin/login', {
           method: 'POST',
-          body: JSON.stringify({ phone, password }),
+          body: JSON.stringify({ password }),
         });
         setAuthToken(res.token);
         await refreshFromServer();
@@ -1327,7 +1307,6 @@ export function useHamnavaStore() {
     register,
     login,
     logout,
-    claimAdminPassword,
     loginAdmin,
     uploadImageFile,
     createPost,
