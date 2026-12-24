@@ -133,7 +133,8 @@ test('authentication and per-user isolation integration', async () => {
     assert.equal(bootstrapB.data.conversations.some((item: any) => item.id === 'conv-1'), false);
     assert.equal(bootstrapB.data.notifications.some((item: any) => item.id === 'n-1'), false);
     assert.equal(bootstrapB.data.friendRequests.length, 0);
-    assert.equal(bootstrapB.data.sessions.length, 0);
+    assert.equal(bootstrapB.data.sessions.length, 1);
+    assert.equal(bootstrapB.data.sessions[0].isCurrent, true);
 
     const sendForbidden = await api(port, `/api/conversations/${conversationAAmirId}/messages`, {
       method: 'POST',

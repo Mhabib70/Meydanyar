@@ -57,7 +57,7 @@ export const AdminSettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) 
           {
             key: 'openRegistration' as const,
             title: 'ثبت‌نام آزاد کاربران جدید',
-            desc: 'فعال‌سازی فرم ثبت‌نام در صفحه ورود و احراز پیامکی',
+            desc: 'فعال‌سازی ثبت‌نام با شماره تلفن و رمز عبور',
             danger: false,
           },
           {

@@ -475,6 +475,7 @@ export function useHamnavaStore() {
       imageUrls?: string[];
       imageAlt?: string;
       audience?: PostItem['audience'];
+      groupId?: string;
       poll?: PostItem['poll'];
       eventInfo?: PostItem['eventInfo'];
       category?: PostItem['category'];
@@ -688,6 +689,7 @@ export function useHamnavaStore() {
       city: string;
       imageUrls: string[];
       audience: 'public' | 'followers' | 'group';
+      groupId?: string;
     }) => {
       if (!requireAuthClient()) return false;
       try {

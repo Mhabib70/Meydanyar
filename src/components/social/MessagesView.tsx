@@ -5,7 +5,6 @@ import {
   Image as ImageIcon,
   Info,
   PenSquare,
-  Phone,
   Search,
   Send,
   Upload,
@@ -32,7 +31,6 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
     uploadImageFile,
     navigate,
     setLightboxImage,
-    pushToast,
   } = store;
 
   const [filter, setFilter] = useState<'all' | 'unread' | 'groups'>('all');
@@ -295,14 +293,6 @@ export const MessagesView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
               </div>
 
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => pushToast('تماس صوتی رمزگذاری‌شده در حال آماده‌سازی است.', 'info')}
-                  aria-label="تماس صوتی"
-                  className="calm-control w-9 h-9 flex items-center justify-center bg-white text-[#43504A] hover:text-[#006B47] cursor-pointer"
-                >
-                  <Phone className="w-4 h-4" />
-                </button>
                 <button
                   type="button"
                   onClick={() => setInfoOpen((v) => !v)}

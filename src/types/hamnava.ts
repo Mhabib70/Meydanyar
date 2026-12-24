@@ -101,6 +101,7 @@ export interface PostItem {
   imageAlt?: string;
   editedAt?: string;
   audience: 'public' | 'followers' | 'group';
+  groupId?: string;
   pinnedInProfile?: boolean;
   pinnedInExplore?: boolean;
   reported?: boolean;
@@ -157,6 +158,7 @@ export interface NotificationItem {
   id: string;
   userId: string;
   type: 'follow' | 'comment' | 'mention' | 'like' | 'event' | 'invite' | 'contest';
+  actorUserId?: string;
   actorName: string;
   actorAvatarUrl?: string;
   actorInitials: string;
@@ -278,6 +280,7 @@ export interface PostDraft {
   city: string;
   imageUrls: string[];
   audience: 'public' | 'followers' | 'group';
+  groupId?: string;
   savedAt: string;
 }
 
@@ -348,8 +351,6 @@ export interface SystemSettings {
 export interface UserPrivacySettings {
   privateAccount: boolean;
   showOnlineStatus: boolean;
-  smsTwoFactor: boolean;
-  allowMentions: boolean;
   browserNotifications: boolean;
   directMentionAlerts: boolean;
   weeklyDigest: boolean;

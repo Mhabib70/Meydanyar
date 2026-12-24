@@ -27,14 +27,19 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
 
   const [mode, setMode] = useState<'post' | 'poll' | 'event'>('post');
   const [content, setContent] = useState('');
-  const [imageUrls, setImageUrls] = useState<string[]>([ASSETS.rashtSquare]);
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [city, setCity] = useState('رشت، میدان شهرداری');
   const [audience, setAudience] = useState<'public' | 'followers' | 'group'>('public');
+  const [groupId, setGroupId] = useState('');
+  const memberGroups = state.groups.filter((group) => group.memberIds.includes(state.currentUser.id));
 
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOpt1, setPollOpt1] = useState('');
   const [pollOpt2, setPollOpt2] = useState('');
+  const [pollOpt3, setPollOpt3] = useState('');
+  const [pollOpt4, setPollOpt4] = useState('');
   const [eventDate, setEventDate] = useState('امشب • ساعت ۲۱:۰۰');
   const [eventLocation, setEventLocation] = useState('روبروی عمارت ساعت میدان شهرداری رشت');
 
@@ -58,6 +63,15 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mode === 'poll' && (!pollQuestion.trim() || !pollOpt1.trim() || !pollOpt2.trim())) {
+      pushToast('سوال و حداقل دو گزینه نظرسنجی را کامل کنید.', 'error');
+      return;
+    }
+    if (audience === 'group' && !groupId) {
+      pushToast('برای انتشار در گروه، گروه موردنظر را انتخاب کنید.', 'error');
+      return;
+    }
+    setPublishing(true);
     const res = await createPost({
       content,
       city,
@@ -65,15 +79,15 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
       imageUrls,
       imageAlt: `تصویر ارسالی از ${city}`,
       audience,
+      groupId: audience === 'group' ? groupId : undefined,
       poll:
         mode === 'poll' && pollQuestion.trim() && pollOpt1.trim() && pollOpt2.trim()
           ? {
               question: pollQuestion.trim(),
               endsLabel: 'تا ۲۴ ساعت آینده',
-              options: [
-                { id: 'np-1', text: pollOpt1.trim(), votes: 0 },
-                { id: 'np-2', text: pollOpt2.trim(), votes: 0 },
-              ],
+              options: [pollOpt1, pollOpt2, pollOpt3, pollOpt4]
+                .filter((option) => option.trim())
+                .map((option, index) => ({ id: `np-${index + 1}`, text: option.trim(), votes: 0 })),
             }
           : undefined,
       eventInfo:
@@ -81,6 +95,7 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
           ? { dateLabel: eventDate, location: eventLocation }
           : undefined,
     });
+    setPublishing(false);
     if (res.ok) navigate('timeline');
   };
 
@@ -108,7 +123,7 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
             type="button"
             variant="secondary"
             size="sm"
-            onClick={() => saveDraft({ content, city, imageUrls, audience })}
+            onClick={() => saveDraft({ content, city, imageUrls, audience, groupId: audience === 'group' ? groupId : undefined })}
           >
             ذخیره پیش‌نویس
           </CalmButton>
@@ -146,8 +161,21 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
           >
             <option value="public">عمومی (همه)</option>
             <option value="followers">فقط دنبال‌کنندگان</option>
-            <option value="group">اعضای گروه رشت</option>
+            <option value="group">اعضای گروه</option>
           </select>
+          {audience === 'group' && (
+            <select
+              value={groupId}
+              onChange={(event) => setGroupId(event.target.value)}
+              aria-label="انتخاب گروه"
+              className="calm-control h-9 px-3 text-[12px] font-semibold bg-white cursor-pointer"
+            >
+              <option value="">انتخاب گروه</option>
+              {memberGroups.map((group) => (
+                <option key={group.id} value={group.id}>{group.name}</option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Textarea */}
@@ -199,6 +227,20 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
                 value={pollOpt2}
                 onChange={(e) => setPollOpt2(e.target.value)}
                 placeholder="گزینه دوم"
+                className="calm-input h-9 px-3 text-[13px]"
+              />
+              <input
+                type="text"
+                value={pollOpt3}
+                onChange={(e) => setPollOpt3(e.target.value)}
+                placeholder="گزینه سوم (اختیاری)"
+                className="calm-input h-9 px-3 text-[13px]"
+              />
+              <input
+                type="text"
+                value={pollOpt4}
+                onChange={(e) => setPollOpt4(e.target.value)}
+                placeholder="گزینه چهارم (اختیاری)"
                 className="calm-input h-9 px-3 text-[13px]"
               />
             </div>
@@ -321,8 +363,8 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
           <CalmButton type="button" variant="secondary" onClick={() => navigate('timeline')}>
             انصراف
           </CalmButton>
-          <CalmButton type="submit" variant="primary" size="lg">
-            انتشار پست
+          <CalmButton type="submit" variant="primary" size="lg" disabled={publishing || uploading}>
+            {publishing ? 'در حال انتشار...' : 'انتشار پست'}
           </CalmButton>
         </div>
       </form>
@@ -378,6 +420,7 @@ export const CreatePostView: React.FC<{ store: HamnavaStore }> = ({ store }) => 
                     setCity(dr.city);
                     setImageUrls(dr.imageUrls);
                     setAudience(dr.audience);
+                    setGroupId(dr.groupId ?? '');
                   }}
                   className="text-right text-[12px] text-[#111815] truncate flex-1 cursor-pointer hover:text-[#006B47]"
                 >

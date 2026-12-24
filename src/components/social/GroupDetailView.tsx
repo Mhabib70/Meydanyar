@@ -98,14 +98,7 @@ export const GroupDetailView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
 
   const groupPosts = useMemo(() => {
     if (!group) return [];
-    const cityKeyword = group.city.split('،')[0].trim();
-    return state.posts.filter(
-      (p) =>
-        p.audience === 'group' ||
-        p.city.includes(cityKeyword) ||
-        p.content.includes(cityKeyword) ||
-        p.hashtags.some((h) => h.includes(cityKeyword))
-    );
+    return state.posts.filter((post) => post.groupId === group.id);
   }, [state.posts, group]);
 
   const userById = useMemo(
@@ -137,7 +130,8 @@ export const GroupDetailView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
       navigate('auth');
       return;
     }
-    await toggleGroupMembership(group.id);
+    if (!group.isMember) await toggleGroupMembership(group.id);
+    await openGroupChat(group.id);
   };
 
   const handleChatFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -204,6 +198,7 @@ export const GroupDetailView: React.FC<{ store: HamnavaStore }> = ({ store }) =>
       content: postText.trim(),
       city: group.city,
       audience: 'group',
+      groupId: group.id,
       imageUrl: postImageUrl ?? undefined,
       imageUrls: postImageUrl ? [postImageUrl] : undefined,
       imageAlt: `گزارش تصویری در گروه ${group.name}`,

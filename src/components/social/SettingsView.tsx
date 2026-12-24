@@ -69,7 +69,15 @@ export const SettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
       privacySettings: state.privacySettings,
       blockedUserIds: state.blockedUserIds,
       mutedUserIds: state.mutedUserIds,
-      draftsCount: state.drafts.length,
+      drafts: state.drafts,
+      posts: state.posts.filter((post) => post.authorId === state.currentUser.id),
+      comments: state.comments.filter((comment) => comment.authorId === state.currentUser.id),
+      conversations: state.conversations,
+      contestEntries: state.contests.flatMap((contest) =>
+        contest.entries
+          .filter((entry) => entry.userId === state.currentUser.id)
+          .map((entry) => ({ contestId: contest.id, ...entry }))
+      ),
       exportedAt: new Date().toISOString(),
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -256,22 +264,12 @@ export const SettingsView: React.FC<{ store: HamnavaStore }> = ({ store }) => {
             {
               key: 'privateAccount' as const,
               title: 'حساب کاربری خصوصی',
-              desc: 'تنها دنبال‌کنندگان تاییدشده بتوانند پست‌ها و فهرست شما را ببینند.',
+              desc: 'پست‌های شما فقط برای دنبال‌کنندگان نمایش داده می‌شود.',
             },
             {
               key: 'showOnlineStatus' as const,
               title: 'نمایش وضعیت آنلاین',
               desc: 'نمایش نشانگر سبز آنلاین روی تصویر پروفایل برای دوستان.',
-            },
-            {
-              key: 'smsTwoFactor' as const,
-              title: 'احراز هویت دومرحله‌ای',
-              desc: 'افزایش امنیت حساب در ورود از دستگاه‌های جدید.',
-            },
-            {
-              key: 'allowMentions' as const,
-              title: 'اجازه اشاره (@) در پست‌ها',
-              desc: 'همه کاربران بتوانند نام کاربری شما را در دیدگاه‌ها اشاره کنند.',
             },
           ].map((item) => (
             <div

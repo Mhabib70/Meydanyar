@@ -53,6 +53,15 @@ export interface StoredSession {
   device: string;
 }
 
+export interface PostActivity {
+  liked?: boolean;
+  disliked?: boolean;
+  hearted?: boolean;
+  bookmarked?: boolean;
+  reposted?: boolean;
+  votedOptionId?: string;
+}
+
 export interface ServerDatabase {
   users: UserAccount[];
   posts: PostItem[];
@@ -71,6 +80,8 @@ export interface ServerDatabase {
   privacyByUser: Record<string, UserPrivacySettings>;
   sessionsList: ActiveSession[];
   draftsByUser: Record<string, PostDraft[]>;
+  postActivityByUser: Record<string, Record<string, PostActivity>>;
+  commentLikesByUser: Record<string, string[]>;
   blockedByUser: Record<string, string[]>;
   mutedByUser: Record<string, string[]>;
   moderationByUser: Record<string, { mutedUntil?: number }>;
@@ -120,6 +131,8 @@ export function createSeedDatabase(): ServerDatabase {
     },
     sessionsList: structuredClone(INITIAL_SESSIONS),
     draftsByUser: {},
+    postActivityByUser: {},
+    commentLikesByUser: {},
     blockedByUser: {},
     mutedByUser: {},
     moderationByUser: {},
@@ -171,6 +184,8 @@ export function migrateDatabase(parsed: Partial<ServerDatabase>, seed: ServerDat
       userId: session.userId || legacyUserId,
     })),
     draftsByUser: parsed.draftsByUser ?? {},
+    postActivityByUser: parsed.postActivityByUser ?? {},
+    commentLikesByUser: parsed.commentLikesByUser ?? {},
     blockedByUser: parsed.blockedByUser ?? {},
     mutedByUser: parsed.mutedByUser ?? {},
     moderationByUser: parsed.moderationByUser ?? {},

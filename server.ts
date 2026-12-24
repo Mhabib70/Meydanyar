@@ -24,7 +24,7 @@ import {
   validatePostInput,
 } from './src/utils/hamnavaLogic.ts';
 import { clearDbCache, getDb, resetDb, saveDb, UPLOADS_DIR } from './server/db.ts';
-import type { ServerDatabase, StoredSession } from './server/db.ts';
+import type { PostActivity, ServerDatabase, StoredSession } from './server/db.ts';
 import { clearRateLimitBuckets, createRateLimit } from './server/rateLimit.ts';
 import {
   createSessionToken,
@@ -188,6 +188,30 @@ function requireAdmin(req: AuthRequest, res: Response, next: NextFunction): void
   next();
 }
 
+function followUser(db: ServerDatabase, followerId: string, targetId: string): boolean {
+  if (followerId === targetId) return false;
+  const target = db.users.find((user) => user.id === targetId);
+  if (!target) return false;
+  const following = new Set(db.followingByUser[followerId] ?? []);
+  const willFollow = !following.has(targetId);
+  if (willFollow) {
+    following.add(targetId);
+    target.followersCount += 1;
+  } else {
+    following.delete(targetId);
+    target.followersCount = Math.max(0, target.followersCount - 1);
+  }
+  db.followingByUser[followerId] = Array.from(following);
+  const follower = db.users.find((user) => user.id === followerId);
+  if (follower) follower.followingCount = following.size;
+  return willFollow;
+}
+
+function getPostActivity(db: ServerDatabase, userId: string, postId: string): PostActivity {
+  const userActivity = db.postActivityByUser[userId] ?? (db.postActivityByUser[userId] = {});
+  return userActivity[postId] ?? (userActivity[postId] = {});
+}
+
 function isUserMuted(db: ServerDatabase, userId: string): boolean {
   return (db.moderationByUser[userId]?.mutedUntil ?? 0) > Date.now();
 }
@@ -220,9 +244,11 @@ function serializeBootstrap(db: ServerDatabase, req: AuthRequest) {
 
   // Never expose phone numbers to guests or non-admins
   const publicUsers = db.users.map((u) => {
+    const showOnline = isAdmin || u.id === userId || db.privacyByUser[u.id]?.showOnlineStatus !== false;
     const base = {
       ...u,
       isFollowing: followingIds.includes(u.id),
+      isOnline: showOnline ? u.isOnline : false,
     };
     return isAdmin || u.id === userId ? base : stripPhone(base);
   });
@@ -239,26 +265,59 @@ function serializeBootstrap(db: ServerDatabase, req: AuthRequest) {
   const userByName = new Map(publicUsers.map((u) => [u.name, u]));
   const groupByName = new Map(db.groups.map((g) => [g.name, g]));
 
-  // Filter out blocked users' posts from personal feed and enrich live avatar URLs
+  const canViewPost = (post: PostItem): boolean => {
+    if (blockedIds.includes(post.authorId)) return false;
+    if (isAdmin) return true;
+    if (!userId) return post.audience === 'public';
+    const authorPrivacy = db.privacyByUser[post.authorId];
+    if (
+      authorPrivacy?.privateAccount &&
+      post.authorId !== userId &&
+      !followingIds.includes(post.authorId)
+    ) {
+      return false;
+    }
+    if (post.audience === 'followers') {
+      return post.authorId === userId || followingIds.includes(post.authorId);
+    }
+    if (post.audience === 'group') {
+      if (!post.groupId) return false;
+      const group = db.groups.find((item) => item.id === post.groupId);
+      return Boolean(group?.memberIds.includes(userId));
+    }
+    return true;
+  };
+
   const posts = db.posts
-    .filter((p) => !blockedIds.includes(p.authorId))
-    .map((p) => {
-      const author = userById.get(p.authorId) ?? userByName.get(p.authorName);
+    .filter(canViewPost)
+    .map((post) => {
+      const author = userById.get(post.authorId) ?? userByName.get(post.authorName);
+      const activity = userId ? db.postActivityByUser[userId]?.[post.id] : undefined;
       return {
-        ...p,
-        authorAvatarUrl: author?.avatarUrl || p.authorAvatarUrl,
-        dislikes: p.dislikes ?? 0,
-        hearts: p.hearts ?? Math.max(0, Math.floor(p.likes * 0.6)),
+        ...post,
+        authorAvatarUrl: author?.avatarUrl || post.authorAvatarUrl,
+        dislikes: post.dislikes ?? 0,
+        hearts: post.hearts ?? Math.max(0, Math.floor(post.likes * 0.6)),
+        likedByMe: activity?.liked ?? false,
+        dislikedByMe: activity?.disliked ?? false,
+        heartedByMe: activity?.hearted ?? false,
+        bookmarkedByMe: activity?.bookmarked ?? false,
+        repostedByMe: activity?.reposted ?? false,
+        poll: post.poll
+          ? { ...post.poll, votedOptionId: activity?.votedOptionId ?? null }
+          : undefined,
       };
     });
 
+  const visiblePostIds = new Set(posts.map((post) => post.id));
   const comments = db.comments
-    .filter((c) => !blockedIds.includes(c.authorId))
-    .map((c) => {
-      const author = userById.get(c.authorId) ?? userByName.get(c.authorName);
+    .filter((comment) => visiblePostIds.has(comment.postId) && !blockedIds.includes(comment.authorId))
+    .map((comment) => {
+      const author = userById.get(comment.authorId) ?? userByName.get(comment.authorName);
       return {
-        ...c,
-        authorAvatarUrl: author?.avatarUrl || c.authorAvatarUrl,
+        ...comment,
+        authorAvatarUrl: author?.avatarUrl || comment.authorAvatarUrl,
+        likedByMe: userId ? db.commentLikesByUser[userId]?.includes(comment.id) ?? false : false,
       };
     });
 
@@ -329,7 +388,16 @@ function serializeBootstrap(db: ServerDatabase, req: AuthRequest) {
     privacySettings:
       (userId && db.privacyByUser[userId]) || INITIAL_PRIVACY_SETTINGS,
     sessions: req.authUser && userId
-      ? db.sessionsList.filter((session) => session.userId === userId)
+      ? db.authSessions
+          .filter((session) => session.userId === userId)
+          .map((session) => ({
+            id: session.tokenHash.slice(0, 8),
+            userId,
+            device: session.device,
+            location: '—',
+            lastActive: new Date(session.createdAt).toLocaleString('fa-IR'),
+            isCurrent: session.tokenHash === req.session?.tokenHash,
+          }))
       : [],
     drafts: userId ? db.draftsByUser[userId] ?? [] : [],
     blockedUserIds: blockedIds,
@@ -688,6 +756,31 @@ async function startServer() {
       req.body?.audience === 'followers' || req.body?.audience === 'group'
         ? req.body.audience
         : 'public';
+    let groupId: string | undefined;
+    if (audience === 'group') {
+      const requestedGroupId = sanitizeTextInput(req.body?.groupId, 80);
+      const group = db.groups.find((item) => item.id === requestedGroupId);
+      if (!group || !group.memberIds.includes(user.id)) {
+        res.status(400).json({ error: 'برای انتشار در گروه باید عضو آن گروه باشید.' });
+        return;
+      }
+      groupId = group.id;
+    }
+    const pollQuestion = req.body?.poll ? sanitizeTextInput(req.body.poll.question, 160) : '';
+    const pollOptions = req.body?.poll && Array.isArray(req.body.poll.options)
+      ? req.body.poll.options
+          .slice(0, 4)
+          .map((option: { text?: string }, index: number) => ({
+            id: `opt-${Date.now()}-${index}`,
+            text: sanitizeTextInput(option?.text, 80),
+            votes: 0,
+          }))
+          .filter((option: { text: string }) => option.text.length > 0)
+      : [];
+    if (req.body?.poll && (!pollQuestion || pollOptions.length < 2)) {
+      res.status(400).json({ error: 'نظرسنجی باید سوال و حداقل دو گزینه معتبر داشته باشد.' });
+      return;
+    }
 
     const newPost: PostItem = {
       id: `post-${Date.now()}-${crypto.randomInt(10, 99)}`,
@@ -708,24 +801,18 @@ async function startServer() {
       imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
       imageAlt: sanitizeTextInput(req.body?.imageAlt, 120) || 'تصویر منتشرشده در میدان‌یار',
       audience,
+      groupId,
       likes: 1,
       likedByMe: true,
       commentsCount: 0,
       bookmarks: 0,
       reposts: 0,
       views: 1,
-      poll: req.body?.poll && typeof req.body.poll.question === 'string' && Array.isArray(req.body.poll.options)
+      poll: req.body?.poll && pollQuestion && pollOptions.length >= 2
         ? {
-            question: sanitizeTextInput(req.body.poll.question, 160),
+            question: pollQuestion,
             endsLabel: sanitizeTextInput(req.body.poll.endsLabel, 60) || 'تا ۲۴ ساعت آینده',
-            options: req.body.poll.options
-              .slice(0, 4)
-              .map((opt: { text?: string }, i: number) => ({
-                id: `opt-${Date.now()}-${i}`,
-                text: sanitizeTextInput(opt?.text, 80),
-                votes: 0,
-              }))
-              .filter((o: { text: string }) => o.text.length > 0),
+            options: pollOptions,
           }
         : undefined,
       eventInfo:
@@ -738,6 +825,7 @@ async function startServer() {
       category: 'night-gathering',
     };
 
+    getPostActivity(db, user.id, newPost.id).liked = true;
     db.posts.unshift(newPost);
     const dbUser = db.users.find((u) => u.id === user.id);
     if (dbUser) dbUser.postsCount += 1;
@@ -785,6 +873,9 @@ async function startServer() {
     }
     db.posts = db.posts.filter((p) => p.id !== post.id);
     db.comments = db.comments.filter((c) => c.postId !== post.id);
+    const author = db.users.find((user) => user.id === post.authorId);
+    if (author) author.postsCount = Math.max(0, author.postsCount - 1);
+    for (const userActivity of Object.values(db.postActivityByUser)) delete userActivity[post.id];
     addAudit(db, req.authUser!.name, `حذف پست «${post.content.slice(0, 32)}...»`, 'warning');
     saveDb(db);
     broadcastEvent('posts');
@@ -795,13 +886,14 @@ async function startServer() {
     const db = getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
-    const next = !post.likedByMe;
-    post.likedByMe = next;
-    post.likes = Math.max(0, post.likes + (next ? 1 : -1));
-    if (next && post.dislikedByMe) {
-      post.dislikedByMe = false;
+    const activity = getPostActivity(db, req.authUser!.id, post.id);
+    const next = !activity.liked;
+    if (next && activity.disliked) {
+      activity.disliked = false;
       post.dislikes = Math.max(0, (post.dislikes ?? 0) - 1);
     }
+    activity.liked = next;
+    post.likes = Math.max(0, post.likes + (next ? 1 : -1));
     saveDb(db);
     broadcastEvent('posts');
     res.json(post);
@@ -811,13 +903,14 @@ async function startServer() {
     const db = getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
-    const next = !post.dislikedByMe;
-    post.dislikedByMe = next;
-    post.dislikes = Math.max(0, (post.dislikes ?? 0) + (next ? 1 : -1));
-    if (next && post.likedByMe) {
-      post.likedByMe = false;
+    const activity = getPostActivity(db, req.authUser!.id, post.id);
+    const next = !activity.disliked;
+    if (next && activity.liked) {
+      activity.liked = false;
       post.likes = Math.max(0, post.likes - 1);
     }
+    activity.disliked = next;
+    post.dislikes = Math.max(0, (post.dislikes ?? 0) + (next ? 1 : -1));
     saveDb(db);
     broadcastEvent('posts');
     res.json(post);
@@ -827,8 +920,9 @@ async function startServer() {
     const db = getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
-    const next = !post.heartedByMe;
-    post.heartedByMe = next;
+    const activity = getPostActivity(db, req.authUser!.id, post.id);
+    const next = !activity.hearted;
+    activity.hearted = next;
     post.hearts = Math.max(0, (post.hearts ?? Math.floor(post.likes * 0.6)) + (next ? 1 : -1));
     saveDb(db);
     broadcastEvent('posts');
@@ -839,10 +933,12 @@ async function startServer() {
     const db = getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
-    const next = !post.bookmarkedByMe;
-    post.bookmarkedByMe = next;
+    const activity = getPostActivity(db, req.authUser!.id, post.id);
+    const next = !activity.bookmarked;
+    activity.bookmarked = next;
     post.bookmarks = Math.max(0, post.bookmarks + (next ? 1 : -1));
     saveDb(db);
+    broadcastEvent('posts');
     res.json(post);
   });
 
@@ -850,8 +946,9 @@ async function startServer() {
     const db = getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post) return void res.status(404).json({ error: 'پست یافت نشد.' });
-    const next = !post.repostedByMe;
-    post.repostedByMe = next;
+    const activity = getPostActivity(db, req.authUser!.id, post.id);
+    const next = !activity.reposted;
+    activity.reposted = next;
     post.reposts = Math.max(0, post.reposts + (next ? 1 : -1));
     saveDb(db);
     broadcastEvent('posts');
@@ -862,11 +959,12 @@ async function startServer() {
     const db = getDb();
     const post = db.posts.find((p) => p.id === req.params.id);
     if (!post || !post.poll) return void res.status(404).json({ error: 'نظرسنجی یافت نشد.' });
-    if (post.poll.votedOptionId) return void res.status(409).json({ error: 'قبلاً رای داده‌اید.' });
+    const activity = getPostActivity(db, req.authUser!.id, post.id);
+    if (activity.votedOptionId) return void res.status(409).json({ error: 'قبلاً رای داده‌اید.' });
     const option = post.poll.options.find((o) => o.id === req.body?.optionId);
     if (!option) return void res.status(400).json({ error: 'گزینه نامعتبر است.' });
     option.votes += 1;
-    post.poll.votedOptionId = option.id;
+    activity.votedOptionId = option.id;
     saveDb(db);
     broadcastEvent('posts');
     res.json(post);
@@ -982,8 +1080,11 @@ async function startServer() {
     const db = getDb();
     const cm = db.comments.find((c) => c.id === req.params.id);
     if (!cm) return void res.status(404).json({ error: 'دیدگاه یافت نشد.' });
-    const next = !cm.likedByMe;
-    cm.likedByMe = next;
+    const userId = req.authUser!.id;
+    const likes = db.commentLikesByUser[userId] ?? (db.commentLikesByUser[userId] = []);
+    const next = !likes.includes(cm.id);
+    if (next) likes.push(cm.id);
+    else db.commentLikesByUser[userId] = likes.filter((id) => id !== cm.id);
     cm.likes = Math.max(0, cm.likes + (next ? 1 : -1));
     saveDb(db);
     res.json(cm);
@@ -1004,6 +1105,7 @@ async function startServer() {
       city: sanitizeTextInput(req.body?.city, 60) || 'تهران',
       imageUrls,
       audience: req.body?.audience === 'followers' || req.body?.audience === 'group' ? req.body.audience : 'public' as const,
+      groupId: req.body?.audience === 'group' ? sanitizeTextInput(req.body?.groupId, 80) || undefined : undefined,
       savedAt: 'هم‌اکنون',
     };
     const list = db.draftsByUser[userId] ?? [];
@@ -1025,18 +1127,9 @@ async function startServer() {
     const db = getDb();
     const target = db.users.find((u) => u.id === req.params.id);
     if (!target) return void res.status(404).json({ error: 'کاربر یافت نشد.' });
-    const myId = req.authUser!.id;
-    const set = new Set(db.followingByUser[myId] ?? []);
-    const willFollow = !set.has(target.id);
-    if (willFollow) {
-      set.add(target.id);
-      target.followersCount += 1;
-    } else {
-      set.delete(target.id);
-      target.followersCount = Math.max(0, target.followersCount - 1);
-    }
-    db.followingByUser[myId] = Array.from(set);
+    const willFollow = followUser(db, req.authUser!.id, target.id);
     saveDb(db);
+    broadcastEvent('users');
     res.json({ isFollowing: willFollow });
   });
 
@@ -1097,8 +1190,6 @@ async function startServer() {
     const allowed = [
       'privateAccount',
       'showOnlineStatus',
-      'smsTwoFactor',
-      'allowMentions',
       'browserNotifications',
       'directMentionAlerts',
       'weeklyDigest',
@@ -1243,9 +1334,13 @@ async function startServer() {
     const action = req.body?.action;
     if (!notification) return void res.status(404).json({ error: 'اعلان یافت نشد.' });
     if (action === 'followed' || action === 'accepted' || action === 'rejected') {
+      if (action === 'followed' && notification.actorUserId) {
+        followUser(db, req.authUser!.id, notification.actorUserId);
+      }
       notification.read = true;
       notification.actionTaken = action;
       saveDb(db);
+      broadcastEvent('users');
     }
     res.json({ ok: true });
   });
@@ -1256,9 +1351,12 @@ async function startServer() {
       (item) => item.id === req.params.id && item.toUserId === req.authUser!.id
     );
     if (!request) return void res.status(404).json({ error: 'درخواست دوستی یافت نشد.' });
+    const accepted = req.body?.accept === true;
+    if (accepted) followUser(db, request.fromUserId, request.toUserId);
     db.friendRequests = db.friendRequests.filter((item) => item.id !== request.id);
     saveDb(db);
-    res.json({ ok: true });
+    broadcastEvent('users');
+    res.json({ ok: true, accepted });
   });
 
   app.post('/api/groups', requireAuth, (req: AuthRequest, res) => {
